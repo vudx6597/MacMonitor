@@ -34,7 +34,7 @@ Theo dõi CPU, bộ nhớ và hoạt động ổ đĩa từ thanh menu. Mở b�
 
 ## Mức dùng tài nguyên
 
-Đo trên MacBook Pro M1, RAM 8 GB: khoảng 0,7 % một lõi khi mở bảng điều khiển, khoảng 0,6 % khi ẩn, khoảng 35 MiB bộ nhớ và 3 MB trên ổ đĩa. BoltScope lấy mẫu mỗi 5 giây khi cửa sổ đang hiển thị và mỗi 15 giây khi không. Ứng dụng đọc tiến trình và cổng mạng trực tiếp từ macOS thay vì chạy `ps` và `lsof` mỗi lần.
+Đo trên MacBook Pro M1, RAM 8 GB: khoảng 0,7 % một lõi khi mở bảng điều khiển, khoảng 0,6 % khi ẩn, khoảng 40 MiB bộ nhớ và 3 MB trên ổ đĩa. BoltScope lấy mẫu mỗi 5 giây khi cửa sổ đang hiển thị và mỗi 15 giây khi không. Ứng dụng đọc tiến trình và cổng mạng trực tiếp từ macOS thay vì chạy `ps` và `lsof` mỗi lần.
 
 ```sh
 swift Tools/bench.swift cpu "$PWD/BoltScope.app" --runs 3 --minutes 5   # CPU, bộ nhớ, số lần đánh thức
@@ -61,7 +61,7 @@ open BoltScope.app
 
 Dùng Xcode 26 trở lên với SDK macOS 26. Để tạo DMG và ZIP cho cả hai kiến trúc kèm mã SHA-256 từ commit hiện tại, hãy commit các thay đổi rồi chạy `./Tools/package.sh`
 
-`.build/releases/2.1/` · `BoltScope-2.1-universal.dmg` · `BoltScope-2.1-universal.zip` · `SHA256SUMS.txt`
+`.build/releases/2.1.1/` · `BoltScope-2.1.1-universal.dmg` · `BoltScope-2.1.1-universal.zip` · `SHA256SUMS.txt`
 
 ## Giấy phép
 
