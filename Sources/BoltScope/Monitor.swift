@@ -63,6 +63,12 @@ import MonitorCore
     @ObservationIgnored private var notified = Set<String>()
     @ObservationIgnored private var firstScan = true
 
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+
+    deinit {
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+    }
+
     init() {
         cpuLimit = defaults.object(forKey: "cpuLimit") as? Int ?? 25
         perApp = defaults.bool(forKey: "perApp")
@@ -70,6 +76,11 @@ import MonitorCore
         notify = defaults.object(forKey: "notify") as? Bool ?? true
         trusted = Set(defaults.stringArray(forKey: "trusted") ?? [])
         language = Language.current
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshIfRunning() }
+        }
         if notify { askPermission() }
         refresh()
     }

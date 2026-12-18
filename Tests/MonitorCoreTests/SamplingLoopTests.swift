@@ -98,3 +98,34 @@ private func sample() -> RawSample {
     #expect(loop.paused)
     #expect(loop.deadline == nil)
 }
+
+@MainActor @Test func lateTimerRevealAndWakeShareOneWorker() async {
+    // The first deadline is in the future for the fake clock but already past for Task.sleep.
+    var now = ContinuousClock.now - .seconds(60)
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    var scans = 0, active = 0, peak = 0
+    let loop = SamplingLoop(now: { now }, collect: {
+        scans += 1
+        active += 1
+        peak = max(peak, active)
+        defer { active -= 1 }
+        if scans == 2 {
+            started.continuation.yield()
+            for await _ in release.stream { break }
+        }
+        return sample()
+    }, receive: { _ in })
+    loop.refresh()
+    await loop.worker?.value
+    now = .now
+    for await _ in started.stream { break }
+    loop.dashboardVisible = true
+    loop.refresh()
+    loop.refresh()
+    release.continuation.finish()
+    await loop.worker?.value
+    #expect(peak == 1)
+    #expect(scans == 3)
+    loop.paused = true
+}

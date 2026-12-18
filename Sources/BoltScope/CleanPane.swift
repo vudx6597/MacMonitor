@@ -4,6 +4,7 @@ import MonitorCore
 @MainActor @Observable final class CleanModel {
     var categories = [CleanCategory]()
     var chosen = Set<String>()
+    let scanID = Latest()
     var work: Task<Void, Never>?
     var progress = ""
     var scanned = false
@@ -270,16 +271,24 @@ struct CleanPane: View {
 
     private func scan() {
         model.work?.cancel()
+        let id = model.scanID.begin()
         model.result = nil
         model.progress = L("Đang quét…")
         model.work = Task {
             do {
-                let found = try await Disk.scan { title in Task { @MainActor in model.progress = title } }
+                let found = try await Disk.scan { title in
+                    Task { @MainActor in
+                        guard model.scanID.current(id), model.work?.isCancelled == false else { return }
+                        model.progress = title
+                    }
+                }
+                try Task.checkCancellation()
+                guard model.scanID.current(id) else { return }
                 model.categories = found
                 model.chosen = Set(found.flatMap(\.automaticIDs))
                 model.scanned = true
             } catch {}
-            model.work = nil
+            if model.scanID.finish(id) { model.work = nil }
         }
     }
 

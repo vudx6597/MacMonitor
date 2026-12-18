@@ -809,3 +809,16 @@ actor DiskReads {
         return Task.isCancelled ? nil : value
     }
 }
+
+extension Disk {
+    package static func measureChildren(of root: String) async -> Int {
+        var collector = Collector(category: CleanCategory(id: "bench", title: "", detail: "", icon: "",
+                                                         section: .developer, automatic: false), live: [])
+        // Project candidates retain even tiny fixtures below the cache size cutoff.
+        for name in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
+            collector.add(root + "/" + name, root, project: true)
+        }
+        let result = await collector.done()
+        return result.targets.count
+    }
+}

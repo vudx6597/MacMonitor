@@ -9,6 +9,7 @@ let package = Package(
         .target(name: "Probe"),
         .target(name: "MonitorCore", dependencies: ["Probe"]),
         .executableTarget(name: "BoltScope", dependencies: ["MonitorCore"]),
+        .executableTarget(name: "Bench", dependencies: ["MonitorCore"]),
         .executableTarget(name: "MonitorCheck", dependencies: ["MonitorCore", "Probe"]),
         .testTarget(name: "MonitorCoreTests", dependencies: ["MonitorCore"]),
     ],

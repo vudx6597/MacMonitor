@@ -2,6 +2,8 @@ import SwiftUI
 import MonitorCore
 
 @MainActor @Observable final class UninstallModel {
+    let loads = Latest()
+    let inspections = Latest()
     var apps = [InstalledApp]()
     var loading = false
     var query = ""
@@ -177,18 +179,23 @@ struct UninstallPane: View {
     }
 
     private func load() async {
+        let id = model.loads.begin()
         model.loading = true
-        model.apps = await Apps.installed()
+        let apps = await Apps.installed()
+        guard model.loads.finish(id) else { return }
+        model.apps = apps
         model.loading = false
     }
 
     private func inspect() async {
+        let id = model.inspections.begin()
+        model.finding = false
         model.leftovers = []
         model.chosen = []
         guard let a = app else { return }
         model.finding = true
         let found = await Task.detached(priority: .userInitiated) { Apps.leftovers(of: a) }.value
-        guard model.selection == a.id else { return }
+        guard model.inspections.finish(id), model.selection == a.id else { return }
         model.leftovers = found
         model.chosen = Set(found.filter(\.automatic).map(\.id))
         model.finding = false

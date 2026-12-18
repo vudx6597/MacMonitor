@@ -14,6 +14,7 @@ import MonitorCore
 
     func open(_ p: String) {
         work?.cancel()
+        work = nil
         cancelled = false
         path = p
         if let hit = cache[p] { nodes = hit; loading = false; return }
@@ -34,6 +35,7 @@ import MonitorCore
             cache.invalidate(p)
             if path == "/" || p == path || p.hasPrefix(path + "/") || path.hasPrefix(p + "/") {
                 work?.cancel()
+                work = nil
                 loading = false
                 nodes = []
             }
@@ -73,7 +75,7 @@ struct AnalyzePane: View {
             if model.loading && model.nodes.isEmpty {
                 StageView(symbol: "chart.pie", colors: tints, title: L("Đang tính dung lượng…"),
                           message: model.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), spinning: true) {
-                    Button(L("Huỷ")) { model.work?.cancel(); model.loading = false; model.cancelled = true }.glassButton().controlSize(.large)
+                    Button(L("Huỷ")) { model.work?.cancel(); model.work = nil; model.loading = false; model.cancelled = true }.glassButton().controlSize(.large)
                 }
             } else {
                 HStack(alignment: .top, spacing: 16) {

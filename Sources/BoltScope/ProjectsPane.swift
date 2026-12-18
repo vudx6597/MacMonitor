@@ -4,6 +4,7 @@ import MonitorCore
 @MainActor @Observable final class ProjectsModel {
     var found = [DiskTarget]()
     var chosen = Set<String>()
+    let scanID = Latest()
     var work: Task<Void, Never>?
     var progress = ""
     var scanned = false
@@ -178,16 +179,24 @@ struct ProjectsPane: View {
 
     private func scan() {
         model.work?.cancel()
+        let id = model.scanID.begin()
         model.result = nil
         let list = roots
         model.work = Task {
             do {
-                let targets = try await Disk.projects(roots: list) { p in Task { @MainActor in model.progress = p } }
+                let targets = try await Disk.projects(roots: list) { p in
+                    Task { @MainActor in
+                        guard model.scanID.current(id), model.work?.isCancelled == false else { return }
+                        model.progress = p
+                    }
+                }
+                try Task.checkCancellation()
+                guard model.scanID.current(id) else { return }
                 model.found = Disk.inProjects(targets, roots: roots)
                 model.chosen = Set(model.found.filter { !$0.recent }.map(\.id))
                 model.scanned = true
             } catch {}
-            model.work = nil
+            if model.scanID.finish(id) { model.work = nil }
         }
     }
 
