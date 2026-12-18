@@ -19,7 +19,7 @@ public enum Language {
 
     public static let strings: [String: [String]] = {
         var result = [String: [String]]()
-        for line in table.split(separator: "\n") {
+        for line in (table + "\n" + tools).split(separator: "\n") {
             let columns = line.components(separatedBy: "|")
             precondition(columns.count == 4 && result[columns[0]] == nil, "bad row: \(line)")
             result[columns[0]] = columns
@@ -28,6 +28,65 @@ public enum Language {
     }()
 
     static let table = """
+        Không có tiến trình nào dùng trên 150 MB|No process is using more than 150 MB|没有进程占用超过 150 MB|150 MB を超えるプロセスはありません
+        Không đọc được snapshot Time Machine.|Could not list Time Machine snapshots.|无法列出时间机器快照。|Time Machine スナップショットを取得できませんでした。
+        Buộc thoát|Force Quit|强制退出|強制終了
+        Bình thường|Normal|正常|正常
+        Bỏ chọn|Deselect All|取消全选|選択解除
+        Bỏ qua|Skipped|已跳过|スキップ
+        Bỏ qua ứng dụng đang chạy|Running apps are skipped|跳过运行中的应用|実行中のアプリを除外
+        Bộ nhớ RAM|Memory|内存|メモリ
+        Bộ nhớ đệm|Cached|缓存|キャッシュ
+        Cache người dùng|User caches|用户缓存|ユーザキャッシュ
+        Cache trình quản lý gói|Package manager caches|包管理器缓存|パッケージ管理キャッシュ
+        Cache và các mục đã chọn sẽ bị xoá hẳn, không vào Thùng rác.|Caches and selected items will be permanently deleted without going to the Trash.|缓存和所选项目将永久删除，不会移到废纸篓。|キャッシュと選択項目はゴミ箱に移さず完全に削除されます。
+        Cache và log hệ thống|System caches and logs|系统缓存和日志|システムキャッシュとログ
+        Cao|High|高|高い
+        Chạy nền|Background|后台|バックグラウンド
+        Chỉ báo cáo|Report only|仅报告|表示のみ
+        Bộ nhớ cố định|Wired|联动内存|固定メモリ
+        Cần mật khẩu quản trị. Không mất dữ liệu. Máy có thể hơi chậm lúc đầu.|Requires an administrator password. No data loss. Your Mac may slow down briefly.|需要管理员密码。不会丢失数据。Mac 可能暂时变慢。|管理者パスワードが必要です。データは失われません。一時的に動作が遅くなる場合があります。
+        Cần quyền truy cập toàn bộ ổ đĩa|Full Disk Access required|需要完全磁盘访问权限|フルディスクアクセスが必要です
+        Cần quản trị viên · Cũ hơn 7 ngày|Administrator required · Older than 7 days|需要管理员权限 · 超过 7 天|管理者権限が必要 · 7 日より古い項目
+        Dọn|Clean|清理|削除
+        Dọn RAM|Clean RAM|清理内存|メモリを解放
+        Dọn dẹp|Cleanup|清理|クリーンアップ
+        Dọn dẹp…|Cleanup…|清理…|クリーンアップ…
+        Dữ liệu chưa lưu sẽ mất.|Unsaved data will be lost.|未保存的数据将丢失。|未保存のデータは失われます。
+        Giữ hai phiên bản mới nhất|Keep the two latest versions|保留最新两个版本|最新の 2 バージョンを保持
+        Gần đây|Recent|最近|最近
+        Hệ thống|System|系统|システム
+        Không xoá được bộ nhớ đệm.|Could not clear the cache.|无法清除缓存。|キャッシュを消去できませんでした。
+        Lập trình|Development|开发|開発
+        Nghiêm trọng|Critical|严重|危険
+        Nhật ký|Logs|日志|ログ
+        Nhật ký và báo cáo chẩn đoán|Logs and diagnostic reports|日志与诊断报告|ログと診断レポート
+        Nén|Compressed|已压缩|圧縮
+        Quét|Scan|扫描|スキャン
+        Thoát %d ứng dụng và dừng %d tiến trình?|Quit %d apps and stop %d processes?|退出 %d 个应用并停止 %d 个进程？|アプリ %d 個とプロセス %d 個を終了しますか？
+        Thêm thư mục dự án…|Add project folder…|添加项目文件夹…|プロジェクトフォルダを追加…
+        Thùng rác|Trash|废纸篓|ゴミ箱
+        Thư mục không được phép|Folder not allowed|不允许此文件夹|許可されていないフォルダ
+        Tiến trình nền ngốn RAM|Memory-intensive background processes|高内存占用后台进程|メモリ使用量の多いバックグラウンドプロセス
+        Trình duyệt|Browsers|浏览器|ブラウザ
+        Trống|Free|可用|空き
+        Tệp tạm dự án|Project artifacts|项目临时文件|プロジェクトの一時ファイル
+        Xoá bộ nhớ đệm ổ đĩa|Clear disk cache in RAM|清除内存中的磁盘缓存|メモリ内のディスクキャッシュを消去
+        Xoá vĩnh viễn|Delete permanently|永久删除|完全に削除
+        dừng %d tiến trình|stopped %d processes|已停止 %d 个进程|プロセス %d 個を停止
+        thoát %d ứng dụng|quit %d apps|已退出 %d 个应用|アプリ %d 個を終了
+        Đang dùng|In use|使用中|使用中
+        Đang dọn RAM…|Cleaning RAM…|正在清理内存…|メモリ解放中…
+        Đã chọn|Selected|已选择|選択済み
+        Đã giải phóng %@|Freed %@|已释放 %@|%@ を解放
+        Đã huỷ nhập mật khẩu.|Password entry cancelled.|已取消输入密码。|パスワード入力をキャンセルしました。
+        Đóng ứng dụng trước khi dọn|Quit the app before cleaning|清理前请退出应用|削除前にアプリを終了してください
+        đã xoá bộ nhớ đệm|cache cleared|缓存已清除|キャッシュ消去済み
+        Ước tính|Estimated|预计|推定
+        Ứng dụng|Apps|应用|アプリ
+        Ứng dụng sẽ được hỏi lưu như khi bấm ⌘Q.|Apps can ask you to save, just like pressing ⌘Q.|应用可提示保存，如同按下 ⌘Q。|⌘Q と同様にアプリが保存を確認できます。
+        Ứng dụng đang mở|Open apps|已打开的应用|起動中のアプリ
+        ≥ 1 GB|≥ 1 GB|≥ 1 GB|≥ 1 GB
         %@ %@ (PID %d)?|%@ %@ (PID %d)?|%@ %@（PID %d）？|%@ %@（PID %d）？
         %@ chưa thoát sau %d giây.|%@ did not quit after %d seconds.|%@ 在 %d 秒后仍未退出。|%@ は %d 秒経っても終了しませんでした。
         %d cảnh báo|%d warnings|%d 个警告|%d 件の警告
@@ -82,7 +141,7 @@ public enum Language {
         Ký ad-hoc hoặc chữ ký không hợp lệ|Ad-hoc or invalid signature|临时签名或签名无效|アドホック署名または無効な署名
         Lý do|Reasons|原因|理由
         Mọi thứ ổn|All Clear|一切正常|問題なし
-        Mở MacMonitor|Open MacMonitor|打开 MacMonitor|MacMonitor を開く
+        Mở BoltScope|Open BoltScope|打开 BoltScope|BoltScope を開く
         Mở cổng mạng ngoài localhost:|Open to the network on|对外开放端口|外部に公開中のポート：
         Ngoài Apple|Non-Apple|非 Apple|Apple 以外
         Ngôn ngữ|Language|语言|言語

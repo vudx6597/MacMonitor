@@ -52,14 +52,41 @@ struct Chip: View {
 
 /// App icons, looked up once per path. Helpers inside an app show the outer app's icon.
 @MainActor enum Icons {
-    private static var cache = [String: NSImage]()
+    private static let cache = PathCache<NSImage>(limit: 200)
 
     static func image(for path: String) -> NSImage {
         let owner = path.range(of: ".app/").map { String(path[..<$0.lowerBound]) + ".app" } ?? path
         if let hit = cache[owner] { return hit }
         let image = NSWorkspace.shared.icon(forFile: owner)
-        if cache.count > 500 { cache.removeAll() }
         cache[owner] = image
         return image
+    }
+}
+
+final class PathCache<Value> {
+    private let limit: Int
+    private var tick = 0
+    private var entries = [String: (value: Value, used: Int)]()
+
+    init(limit: Int) { self.limit = limit }
+
+    subscript(path: String) -> Value? {
+        get {
+            guard let hit = entries[path] else { return nil }
+            tick += 1
+            entries[path]?.used = tick
+            return hit.value
+        }
+        set {
+            tick += 1
+            entries[path] = newValue.map { ($0, tick) }
+            if entries.count > limit, let oldest = entries.min(by: { $0.value.used < $1.value.used }) {
+                entries[oldest.key] = nil
+            }
+        }
+    }
+
+    func invalidate(_ path: String) {
+        entries = entries.filter { $0.key != "/" && !path.hasPrefix($0.key + "/") && $0.key != path && !$0.key.hasPrefix(path + "/") }
     }
 }

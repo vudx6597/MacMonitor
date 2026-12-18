@@ -15,66 +15,123 @@ public struct Scan: Sendable {
     public let portsAvailable: Bool
 }
 
-/// Holds what must survive between scans: CPU/disk counters for rates,
-/// signature cache (checked once per process) and short history for charts.
+/// Includes quiet processes and their origin/network findings, before thresholds or trust.
+public struct RawSample: Sendable {
+    let unfiltered: Scan
+
+    public func applying(_ rules: Rules) -> Scan {
+        let items = rules.apply(to: unfiltered.items)
+        return Scan(items: items, history: unfiltered.history, system: unfiltered.system,
+                    systemHistory: unfiltered.systemHistory, portsAvailable: unfiltered.portsAvailable)
+    }
+}
+
+/// A PID can be reused, and exec can change the binary without changing the start time.
+/// Carry forward a record only when all three fields still match.
+struct ProcessCache {
+    private struct Record {
+        let start: UInt64, path: String
+        var counters: (usage: ProcUsage, at: UInt64)?
+        // Outer nil means not checked yet. A negative lookup is also cacheable.
+        var signer: Signer??
+        var target: URL??
+        var points = [Point]()
+    }
+    private var records = [Int32: Record]()
+
+    mutating func update(_ rows: inout [Item], at now: UInt64, usage: (Int32) -> ProcUsage?) {
+        var next = [Int32: Record]()
+        for k in rows.indices {
+            let row = rows[k]
+            guard row.start != 0, !row.path.isEmpty else { continue }
+            var record = Record(start: row.start, path: row.path)
+            if let old = records[row.pid], row.matches(start: old.start, path: old.path) { record = old }
+            let current = usage(row.pid)
+            if let u = current, let p = record.counters, now > p.at {
+                if u.cpu >= p.usage.cpu {
+                    rows[k].cpu = Double(u.cpu - p.usage.cpu) / Double(now - p.at) * 100
+                }
+                let seconds = Double(now - p.at) / 1e9
+                rows[k].diskRead = diskRate(u.read, since: p.usage.read, seconds: seconds) ?? 0
+                rows[k].diskWrite = diskRate(u.written, since: p.usage.written, seconds: seconds) ?? 0
+            }
+            record.counters = current.map { ($0, now) }
+            next[row.pid] = record
+        }
+        records = next
+    }
+
+    mutating func signer(_ row: Item, read: (Int32) -> Signer? = codeSignature) -> Signer? {
+        if let hit = records[row.pid]?.signer { return hit }
+        let value = read(row.pid)
+        records[row.pid]?.signer = .some(value)
+        return value
+    }
+
+    mutating func target(_ row: Item, resolve: (Item) -> URL? = { $0.resolveTrashTarget() }) -> URL? {
+        if let hit = records[row.pid]?.target { return hit }
+        let value = resolve(row)
+        records[row.pid]?.target = .some(value)
+        return value
+    }
+
+    mutating func history(_ row: Item, at date: Date) -> [Point] {
+        var points = records[row.pid]?.points ?? []
+        points.append(Point(time: date, cpu: row.cpu, ram: row.ram, disk: row.disk))
+        let recent = Array(points.suffix(Sampler.keep))
+        records[row.pid]?.points = recent
+        return recent
+    }
+}
+
+/// Holds process and system measurements across scans.
 public final class Sampler: @unchecked Sendable {
     public static let keep = 60
     private let lock = NSLock()
-    private var counters = [String: (usage: ProcUsage, at: UInt64)]()
-    private var signers = [String: Signer?]()
-    private var history = [String: [Point]]()
+    private var cache = ProcessCache()
     private var systemHistory = [SystemSample]()
+    private var launches = [String: String]()
+    private var dates = [Date?]()
+    private var refreshed = Date.distantPast
     private let system = SystemProbe()
 
     public init() {}
 
     public func scan(_ rules: Rules) throws -> Scan {
+        try collect().applying(rules)
+    }
+
+    public func collect() throws -> RawSample {
         lock.lock(); defer { lock.unlock() }
-        var rows = try snapshot()
-        let now = DispatchTime.now().uptimeNanoseconds
-        var next = [String: (usage: ProcUsage, at: UInt64)]()
-        for k in rows.indices {
+        var rows = try ProcessSamples.shared.rows(refresh: true)
+        cache.update(&rows, at: DispatchTime.now().uptimeNanoseconds) { pid in
             var u = ProcUsage()
-            guard usageOf(rows[k].pid, &u) == 0 else { continue }  // other users: keep ps values
-            let id = rows[k].id
-            if let p = counters[id], now > p.at, u.cpu >= p.usage.cpu {
-                let seconds = Double(now - p.at) / 1e9
-                rows[k].cpu = Double(u.cpu - p.usage.cpu) / Double(now - p.at) * 100
-                rows[k].diskRead = Double(u.read &- p.usage.read) / seconds
-                rows[k].diskWrite = Double(u.written &- p.usage.written) / seconds
-            }
-            next[id] = (u, now)
+            return usageOf(pid, &u) == 0 ? u : nil  // other users: keep ps values
         }
-        counters = next
 
         let totals = groupTotals(rows)
-        let ports = listeners()
-        var items = flagged(rows, rules: rules, ports: ports ?? [:], autostart: autostartEntries(), signer: { row in
-            if let cached = self.signers[row.id] { return cached }
-            let s = codeSignature(of: row.pid)
-            self.signers.updateValue(s, forKey: row.id)
-            return s
-        })
+        let ports = listeners(rows)
+        let modified = launchDirectories.map { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
+        if dates != modified || Date().timeIntervalSince(refreshed) >= 60 {
+            launches = autostartEntries()
+            dates = modified
+            refreshed = Date()
+        }
+        var items = inspectedItems(rows, ports: ports ?? [:], autostart: launches,
+                                   signer: { cache.signer($0) }, trash: { cache.target($0) })
 
         let parents = Dictionary(rows.map { ($0.pid, $0.parent) }, uniquingKeysWith: { a, _ in a })
+        let date = Date()
+        var history = [String: [Point]]()
         for k in items.indices {
             if let t = totals[items[k].pid], t.count > 0 { items[k].group = t }
             items[k].ancestors = ancestors(of: items[k].pid, parents: parents)
+            history[items[k].id] = cache.history(items[k], at: date)
         }
-
-        let live = Set(rows.map(\.id))
-        signers = signers.filter { live.contains($0.key) }
-        let date = Date()
-        var nextHistory = [String: [Point]]()
-        for r in rows {
-            var points = history[r.id] ?? []
-            points.append(Point(time: date, cpu: r.cpu, ram: r.ram, disk: r.disk))
-            nextHistory[r.id] = Array(points.suffix(Self.keep))
-        }
-        history = nextHistory
 
         let sys = system.sample()
         systemHistory = Array((systemHistory + [sys]).suffix(Self.keep))
-        return Scan(items: items, history: history, system: sys, systemHistory: systemHistory, portsAvailable: ports != nil)
+        return RawSample(unfiltered: Scan(items: items, history: history, system: sys,
+                                          systemHistory: systemHistory, portsAvailable: ports != nil))
     }
 }

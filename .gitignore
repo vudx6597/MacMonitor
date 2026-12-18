@@ -1,4 +1,6 @@
 .build/
+BoltScope.app/
 MacMonitor.app/
 *.o
 .swiftpm/
+docs/DE-XUAT-CAI-TIEN.md

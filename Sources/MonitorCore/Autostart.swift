@@ -1,10 +1,12 @@
 import Foundation
 
+let launchDirectories = [home + "/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"]
+
 /// Maps executable paths started by launchd (LaunchAgents/LaunchDaemons) to their plist.
 /// Login Items registered through System Settings are not readable without root.
 public func autostartEntries() -> [String: String] {
     var map = [String: String]()
-    for dir in [home + "/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"] {
+    for dir in launchDirectories {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { continue }
         for name in names where name.hasSuffix(".plist") {
             let file = dir + "/" + name
