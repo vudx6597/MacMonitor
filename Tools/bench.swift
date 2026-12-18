@@ -138,7 +138,10 @@ func run() throws {
             try withApp(url) { app in
                 wait(30)
                 let visible = try measure(app, hidden: false, minutes: minutes)
-                guard app.hide() else { throw Failure("Hide failed") }
+                // hide() often returns false although the app hides a moment later.
+                _ = app.hide()
+                for _ in 0..<30 where !app.isHidden { wait(0.1) }
+                guard app.isHidden else { throw Failure("Hide failed") }
                 wait(15)
                 let hidden = try measure(app, hidden: true, minutes: minutes)
                 results.append([visible, hidden])

@@ -13,6 +13,35 @@ Track CPU, memory and disk activity from the menu bar. Open the dashboard to fin
 
 *BoltScope dashboard with sample processes*
 
+## What's inside
+
+- **Processes:** a flat or tree view with CPU, memory, disk and network per process and per group. Warnings cover unsigned or downloaded executables, startup entries and ports open to the network. Optional per-app alerts add up an app and its helpers.
+- **Menu bar:** live CPU, memory and disk, a one-click memory clean and shortcuts to every tool.
+- **Clean:** caches, logs, browser and app caches, developer caches, leftovers of removed apps, large items and the Trash, grouped in cards you can open and pick from.
+- **Projects:** build folders such as `node_modules`, `.build` and `DerivedData` inside the folders you choose.
+- **Uninstall:** removes an app with its leftovers. Data in Application Support and Containers is only removed if you select it.
+- **Optimize:** refreshes Quick Look, DNS, Launch Services and other macOS caches, with a result for each task.
+- **Analyze:** shows which folders take the most space and moves what you choose to the Trash.
+- **Memory:** quits the apps you choose and clears the disk cache in RAM.
+
+## Before you clean
+
+- Each file is checked again right before it is removed: its identity, the folder it is in, and whether an app still uses it. A file that changed since the scan is skipped and listed with the reason.
+- Large items (backups, Xcode archives, simulators, model and tool data) are never selected for you.
+- Leftovers of removed apps and broken preference files go to the Trash, so you can restore them.
+- The result screen shows deleted bytes, bytes moved to the Trash and the change in free space separately.
+- Tasks that need administrator rights ask for your password through macOS. The Memory tool can optionally add a rule that lets your account run only `/usr/sbin/purge` without a password (`/etc/sudoers.d/macmonitor-purge`). You can remove the rule there at any time.
+
+## Resource use
+
+Measured on a MacBook Pro M1 with 8 GB of memory: about 0.7 % of one core with the dashboard open, about 0.6 % when hidden, about 35 MiB of memory, and 3 MB on disk. BoltScope samples every 5 seconds while its window is on screen and every 15 seconds otherwise. It reads processes and listening ports directly from macOS instead of running `ps` and `lsof` each time.
+
+```sh
+swift Tools/bench.swift cpu "$PWD/BoltScope.app" --runs 3 --minutes 5   # CPU, memory, wakeups
+swift Tools/bench.swift soak "$PWD/BoltScope.app" --hours 8 --out soak.csv
+swift run -c release Bench cancel --files 300000                        # cancel latency
+```
+
 ## Install and use
 
 1. Open the DMG or extract the ZIP, then drag BoltScope.app into Applications. The app is ad-hoc signed and has not been notarized. If macOS blocks it, build from source below. Earlier builds are named `MacMonitor.app`.
