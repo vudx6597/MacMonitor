@@ -34,7 +34,7 @@
 
 ## 资源占用
 
-在 8 GB 内存的 MacBook Pro M1 上测得：打开主窗口时约占单核 0.7 %，隐藏时约 0.6 %，内存约 35 MiB，磁盘占用 3 MB。窗口可见时每 5 秒采样一次，否则每 15 秒一次。进程和监听端口直接从 macOS 读取，不再每次运行 `ps` 和 `lsof`。
+在 8 GB 内存的 MacBook Pro M1 上测得：打开主窗口时约占单核 0.7 %，隐藏时约 0.6 %，内存约 40 MiB，磁盘占用 3 MB。窗口可见时每 5 秒采样一次，否则每 15 秒一次。进程和监听端口直接从 macOS 读取，不再每次运行 `ps` 和 `lsof`。
 
 ```sh
 swift Tools/bench.swift cpu "$PWD/BoltScope.app" --runs 3 --minutes 5   # CPU、内存、唤醒次数
@@ -61,7 +61,7 @@ open BoltScope.app
 
 使用 Xcode 26 或更高版本及 macOS 26 SDK。提交所有更改后，运行以下脚本生成通用版 DMG、ZIP 和 SHA-256 校验和 `./Tools/package.sh`
 
-`.build/releases/2.1/` · `BoltScope-2.1-universal.dmg` · `BoltScope-2.1-universal.zip` · `SHA256SUMS.txt`
+`.build/releases/2.1.1/` · `BoltScope-2.1.1-universal.dmg` · `BoltScope-2.1.1-universal.zip` · `SHA256SUMS.txt`
 
 ## 许可证
 

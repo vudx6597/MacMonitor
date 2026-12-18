@@ -34,7 +34,7 @@ Track CPU, memory and disk activity from the menu bar. Open the dashboard to fin
 
 ## Resource use
 
-Measured on a MacBook Pro M1 with 8 GB of memory: about 0.7 % of one core with the dashboard open, about 0.6 % when hidden, about 35 MiB of memory, and 3 MB on disk. BoltScope samples every 5 seconds while its window is on screen and every 15 seconds otherwise. It reads processes and listening ports directly from macOS instead of running `ps` and `lsof` each time.
+Measured on a MacBook Pro M1 with 8 GB of memory: about 0.7 % of one core with the dashboard open, about 0.6 % when hidden, about 40 MiB of memory, and 3 MB on disk. BoltScope samples every 5 seconds while its window is on screen and every 15 seconds otherwise. It reads processes and listening ports directly from macOS instead of running `ps` and `lsof` each time.
 
 ```sh
 swift Tools/bench.swift cpu "$PWD/BoltScope.app" --runs 3 --minutes 5   # CPU, memory, wakeups
@@ -61,7 +61,7 @@ open BoltScope.app
 
 Use Xcode 26 or later with the macOS 26 SDK. To create a universal DMG, ZIP and SHA-256 checksums from a clean Git commit, run `./Tools/package.sh`
 
-`.build/releases/2.1/` · `BoltScope-2.1-universal.dmg` · `BoltScope-2.1-universal.zip` · `SHA256SUMS.txt`
+`.build/releases/2.1.1/` · `BoltScope-2.1.1-universal.dmg` · `BoltScope-2.1.1-universal.zip` · `SHA256SUMS.txt`
 
 ## License
 

@@ -34,7 +34,7 @@
 
 ## リソース使用量
 
-メモリ 8 GB の MacBook Pro M1 での測定値：メイン画面を開いているとき 1 コアの約 0.7 %、非表示時は約 0.6 %、メモリ約 35 MiB、ディスク 3 MB。ウィンドウ表示中は 5 秒ごと、それ以外は 15 秒ごとに計測します。プロセスと待ち受けポートは、毎回 `ps` や `lsof` を実行せず macOS から直接読み取ります。
+メモリ 8 GB の MacBook Pro M1 での測定値：メイン画面を開いているとき 1 コアの約 0.7 %、非表示時は約 0.6 %、メモリ約 40 MiB、ディスク 3 MB。ウィンドウ表示中は 5 秒ごと、それ以外は 15 秒ごとに計測します。プロセスと待ち受けポートは、毎回 `ps` や `lsof` を実行せず macOS から直接読み取ります。
 
 ```sh
 swift Tools/bench.swift cpu "$PWD/BoltScope.app" --runs 3 --minutes 5   # CPU、メモリ、ウェイクアップ
@@ -61,7 +61,7 @@ open BoltScope.app
 
 Xcode 26 以降と macOS 26 SDK を使用します。変更をコミットしてから次のスクリプトでユニバーサル版の DMG、ZIP と SHA-256 チェックサムを生成できます。 `./Tools/package.sh`
 
-`.build/releases/2.1/` · `BoltScope-2.1-universal.dmg` · `BoltScope-2.1-universal.zip` · `SHA256SUMS.txt`
+`.build/releases/2.1.1/` · `BoltScope-2.1.1-universal.dmg` · `BoltScope-2.1.1-universal.zip` · `SHA256SUMS.txt`
 
 ## ライセンス
 

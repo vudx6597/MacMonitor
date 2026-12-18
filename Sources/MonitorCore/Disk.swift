@@ -513,10 +513,19 @@ public enum Disk {
 
         let xcode = ["com.apple.dt.Xcode", "com.apple.iphonesimulator", "xcodebuild"]
         let developer = library + "Developer/"
+        // Busy targets are skipped one by one; say why instead of hiding the whole card.
+        func explainBusy(_ c: inout Collector, _ folders: [String], _ apps: [String] = xcode) {
+            guard busy(apps, live), folders.contains(where: {
+                ((try? fm.contentsOfDirectory(atPath: $0)) ?? []).contains { !$0.hasPrefix(".") }
+            }) else { return }
+            c.category.errors.append(L("Đang mở, hãy thoát trước khi dọn"))
+        }
         c = start("Xcode DerivedData", L("Xcode tự tạo lại khi build"), "hammer", .developer)
+        explainBusy(&c, [developer + "Xcode/DerivedData"])
         c.contents(developer + "Xcode/DerivedData", apps: xcode)
         try await finish(c)
         c = start(L("Cache Simulator"), "CoreSimulator/Caches", "iphone", .developer)
+        explainBusy(&c, [developer + "CoreSimulator/Caches"])
         c.contents(developer + "CoreSimulator/Caches", apps: xcode)
         try await finish(c)
         c = start("Xcode DeviceSupport", L("Giữ hai phiên bản mới nhất"), "cable.connector", .developer)
@@ -534,6 +543,7 @@ public enum Disk {
         // Large items: never selected automatically, each with its own warning.
         c = start("Xcode Archives", L("Bản build đã lưu trữ để nộp App Store"), "archivebox", .large,
                   warning: L("Không thể tải lại bản build cũ để nộp hoặc symbolicate crash."))
+        explainBusy(&c, [developer + "Xcode/Archives"])
         for day in (try? fm.contentsOfDirectory(atPath: developer + "Xcode/Archives")) ?? [] {
             c.add(developer + "Xcode/Archives/" + day, developer + "Xcode/Archives", apps: xcode)
         }
@@ -541,6 +551,7 @@ public enum Disk {
         c = start(L("Thiết bị Simulator"), L("Ứng dụng và dữ liệu trong các simulator"), "ipad.and.iphone", .large,
                   warning: L("Simulator sẽ mất toàn bộ ứng dụng và dữ liệu đã cài."))
         let devices = developer + "CoreSimulator/Devices"
+        explainBusy(&c, [devices], xcode + ["simulator", "launchd_sim"])
         for udid in (try? fm.contentsOfDirectory(atPath: devices)) ?? [] where directory(devices + "/" + udid) {
             let plist = NSDictionary(contentsOfFile: devices + "/" + udid + "/device.plist")
             let label = [plist?["name"] as? String, (plist?["runtime"] as? String)?.components(separatedBy: ".").last]
