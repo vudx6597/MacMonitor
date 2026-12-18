@@ -61,7 +61,7 @@ open BoltScope.app
 
 使用 Xcode 26 或更高版本及 macOS 26 SDK。提交所有更改后，运行以下脚本生成通用版 DMG、ZIP 和 SHA-256 校验和 `./Tools/package.sh`
 
-`.build/releases/2.0/` · `BoltScope-2.0-universal.dmg` · `BoltScope-2.0-universal.zip` · `SHA256SUMS.txt`
+`.build/releases/2.1/` · `BoltScope-2.1-universal.dmg` · `BoltScope-2.1-universal.zip` · `SHA256SUMS.txt`
 
 ## 许可证
 

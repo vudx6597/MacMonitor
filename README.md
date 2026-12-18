@@ -61,7 +61,7 @@ open BoltScope.app
 
 Use Xcode 26 or later with the macOS 26 SDK. To create a universal DMG, ZIP and SHA-256 checksums from a clean Git commit, run `./Tools/package.sh`
 
-`.build/releases/2.0/` · `BoltScope-2.0-universal.dmg` · `BoltScope-2.0-universal.zip` · `SHA256SUMS.txt`
+`.build/releases/2.1/` · `BoltScope-2.1-universal.dmg` · `BoltScope-2.1-universal.zip` · `SHA256SUMS.txt`
 
 ## License
 

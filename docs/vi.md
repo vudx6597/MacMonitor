@@ -61,7 +61,7 @@ open BoltScope.app
 
 Dùng Xcode 26 trở lên với SDK macOS 26. Để tạo DMG và ZIP cho cả hai kiến trúc kèm mã SHA-256 từ commit hiện tại, hãy commit các thay đổi rồi chạy `./Tools/package.sh`
 
-`.build/releases/2.0/` · `BoltScope-2.0-universal.dmg` · `BoltScope-2.0-universal.zip` · `SHA256SUMS.txt`
+`.build/releases/2.1/` · `BoltScope-2.1-universal.dmg` · `BoltScope-2.1-universal.zip` · `SHA256SUMS.txt`
 
 ## Giấy phép
 
