@@ -6,6 +6,13 @@
 
 **[下载 MacMonitor 2.0](https://github.com/vudx6597/MacMonitor/releases/latest)** · macOS 14+ · Apple silicon & Intel · Liquid Glass (macOS 26+)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="zh-Hans-dark.png">
+  <img src="zh-Hans.png" width="100%" alt="MacMonitor 主窗口与示例进程">
+</picture>
+
+*MacMonitor 主窗口与示例进程*
+
 ## 安装和使用
 
 1. 打开 DMG 或解压 ZIP，将 MacMonitor.app 拖入“应用程序”。应用采用临时签名，未经 Apple 公证。如果 macOS 阻止启动，可按下方步骤自行编译。

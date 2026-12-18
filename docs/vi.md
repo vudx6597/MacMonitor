@@ -6,6 +6,13 @@ Theo dõi CPU, bộ nhớ và hoạt động ổ đĩa từ thanh menu. Mở b�
 
 **[Tải MacMonitor 2.0](https://github.com/vudx6597/MacMonitor/releases/latest)** · macOS 14+ · Apple silicon & Intel · Liquid Glass (macOS 26+)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="vi-dark.png">
+  <img src="vi.png" width="100%" alt="Bảng điều khiển MacMonitor với tiến trình minh họa">
+</picture>
+
+*Bảng điều khiển MacMonitor với tiến trình minh họa*
+
 ## Cài đặt và sử dụng
 
 1. Mở DMG hoặc giải nén ZIP rồi kéo MacMonitor.app vào Applications. Ứng dụng được ký ad hoc và chưa được Apple công chứng. Nếu macOS chặn, bạn có thể tự build theo hướng dẫn bên dưới.
