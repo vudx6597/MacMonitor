@@ -7,13 +7,16 @@ public struct InstalledApp: Identifiable, Hashable, Sendable {
     public var lastUsed: Date?
     /// Installed by macOS itself or signed by Apple and kept in /System: not offered for removal.
     public let apple: Bool
+    let identity: FileStamp
     public var id: String { path }
 }
 
 /// A file or folder that belongs to an app (preferences, caches, containers…).
 public struct Leftover: Identifiable, Hashable, Sendable {
     public let path: String, size: Int64
+    let identity: FileStamp
     public var id: String { path }
+    public var automatic: Bool { !["Application Support", "Containers", "Group Containers"].contains(kind) }
     public var kind: String {
         let parts = path.dropFirst(Disk.library.count).split(separator: "/")
         return parts.first.map(String.init) ?? ""
@@ -50,13 +53,14 @@ public enum Apps {
             func next() {
                 guard let p = pending.popFirst() else { return }
                 group.addTask(priority: .utility) {
-                    guard let b = Bundle(path: p), let id = b.bundleIdentifier else { return nil }
+                    guard let identity = FileStamp(p), identity.type == S_IFDIR, Disk.physical(p),
+                          let b = Bundle(path: p), let id = b.bundleIdentifier else { return nil }
                     let info = b.infoDictionary ?? [:]
                     let name = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String)
                         ?? ((p as NSString).lastPathComponent as NSString).deletingPathExtension
                     var app = InstalledApp(path: p, name: name, bundleID: id,
                                            version: (info["CFBundleShortVersionString"] as? String) ?? "",
-                                           apple: id.hasPrefix("com.apple.") && !p.hasPrefix(home))
+                                           apple: id.hasPrefix("com.apple.") && !p.hasPrefix(home), identity: identity)
                     app.size = Disk.measure(p)
                     app.lastUsed = (try? URL(fileURLWithPath: p).resourceValues(forKeys: [.contentAccessDateKey]))?.contentAccessDate
                     if let item = MDItemCreate(nil, p as CFString),
@@ -101,10 +105,9 @@ public enum Apps {
     public static func leftovers(of app: InstalledApp) -> [Leftover] {
         var seen = Set<String>()
         return candidates(bundleID: app.bundleID, name: app.name).compactMap { p in
-            var s = stat()
-            guard seen.insert(p).inserted, lstat(p, &s) == 0, s.st_mode & S_IFMT != S_IFLNK,
+            guard seen.insert(p).inserted, let identity = FileStamp(p),
                   safeLeftover(p) else { return nil }
-            return Leftover(path: p, size: Disk.measure(p))
+            return Leftover(path: p, size: Disk.measure(p), identity: identity)
         }.sorted { $0.size > $1.size }
     }
 
@@ -120,24 +123,46 @@ public enum Apps {
         return Disk.safe(p, root: root)
     }
 
+    private static func verified(_ app: InstalledApp) -> Bool {
+        let info = app.path + "/Contents/Info.plist"
+        return !app.apple && app.path != Bundle.main.bundlePath && app.path.hasSuffix(".app")
+            && folders.contains { app.path.hasPrefix($0 + "/") }
+            && Disk.physical(info) && app.identity.matches(app.path)
+            && NSDictionary(contentsOfFile: info)?["CFBundleIdentifier"] as? String == app.bundleID
+    }
+
+    static func uninstallURLs(_ app: InstalledApp, leftovers: [Leftover]) -> [URL] {
+        [URL(fileURLWithPath: app.path)] + leftovers.map { URL(fileURLWithPath: $0.path) }
+    }
+
     /// Quits the app if it runs, then moves it and the chosen leftovers to the Trash.
     /// Uses Finder (NSWorkspace.recycle), which asks for a password when the app needs one.
     @MainActor public static func uninstall(_ app: InstalledApp, leftovers: [Leftover]) async -> [String] {
         var errors = [String]()
+        guard verified(app) else { return [L("Không xác minh được ứng dụng.")] }
         for r in NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID) {
-            r.terminate()
+            if r.bundleURL?.path == app.path { r.terminate() }
         }
         let deadline = Date().addingTimeInterval(8)
         while Date() < deadline, !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty {
             try? await Task.sleep(for: .milliseconds(200))
         }
-        guard NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty else {
+        let rows: [Item]
+        do { rows = try await Task.detached { try snapshot() }.value }
+        catch { return [error.localizedDescription] }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty,
+              !rows.contains(where: { $0.path.hasPrefix(app.path + "/") }) else {
             return [String(format: L("%@ vẫn đang chạy."), app.name)]
         }
-        guard !app.apple, Bundle(path: app.path)?.bundleIdentifier == app.bundleID else {
-            return [L("Không xác minh được ứng dụng.")]
+        guard verified(app) else { return [L("Không xác minh được ứng dụng.")] }
+        let selected = leftovers.filter { item in
+            guard safeLeftover(item.path), item.identity.matches(item.path) else {
+                errors.append(item.path + " · " + L("Tệp đã thay đổi hoặc vẫn đang được sử dụng. Chưa xoá."))
+                return false
+            }
+            return true
         }
-        let urls = [URL(fileURLWithPath: app.path)] + leftovers.filter { safeLeftover($0.path) }.map { URL(fileURLWithPath: $0.path) }
+        let urls = uninstallURLs(app, leftovers: selected)
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             NSWorkspace.shared.recycle(urls) { _, error in
                 if let error { errors.append(error.localizedDescription) }
@@ -150,8 +175,10 @@ public enum Apps {
 
 extension Disk {
     static func physical(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), !path.contains("//"), path.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
         var current = ""
         for part in path.split(separator: "/") {
+            guard part != ".", part != ".." else { return false }
             current += "/" + part
             var info = stat()
             guard lstat(current, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { return false }
@@ -162,13 +189,13 @@ extension Disk {
     /// Reverse-DNS names (com.vendor.app) in ~/Library whose app is no longer installed,
     /// untouched for 30 days. Kept when any installed app comes from the same vendor,
     /// since vendors share helpers and settings between their apps.
-    static func leftoverCategory(live: Set<String>) async -> CleanCategory {
+    static func leftoverCategory(live: Set<String>, library: String = Disk.library,
+                                 installed: Set<String> = Apps.installedIDs()) async -> CleanCategory {
         var c = Collector(category: CleanCategory(
             id: "leftovers", title: L("File sót lại của ứng dụng đã gỡ"),
             detail: L("Cài đặt, cache và dữ liệu của ứng dụng không còn trên máy · chuyển vào Thùng rác"),
             icon: "shippingbox.and.arrow.backward", section: .leftovers, automatic: false,
             warning: L("Các mục được chuyển vào Thùng rác, có thể khôi phục nếu cần.")), live: live)
-        let installed = Apps.installedIDs()
         let vendors = Set(installed.map { $0.split(separator: ".").prefix(2).joined(separator: ".") })
         let pattern = #"^[a-z0-9-]+\.[a-z0-9-]+\.[a-z0-9.-]+$"#
         for folder in ["Application Support", "Caches", "Preferences", "Saved Application State", "HTTPStorages",
@@ -179,13 +206,13 @@ extension Disk {
                 for suffix in [".plist", ".savedstate", ".binarycookies"] where id.hasSuffix(suffix) {
                     id = String(id.dropLast(suffix.count))
                 }
-                guard id.range(of: pattern, options: .regularExpression) != nil, !sharedID(id),
+                guard id.range(of: pattern, options: .regularExpression) != nil,
                       !installed.contains(where: { id == $0 || id.hasPrefix($0 + ".") }),
                       !vendors.contains(id.split(separator: ".").prefix(2).joined(separator: ".")),
-                      !busy([id], live) else { continue }
+                      !busy([id], live), await !sharedID(id) else { continue }
                 // A launch agent is only left over when the program it starts is gone.
                 if folder == "LaunchAgents", let program = launchProgram(root + "/" + entry), fm.fileExists(atPath: program) { continue }
-                c.add(root + "/" + entry, root, days: 30, kind: .trash, label: folder + " · " + entry)
+                c.add(root + "/" + entry, root, apps: [id], days: 30, kind: .trash, label: folder + " · " + entry)
             }
         }
         return await c.done()
@@ -193,7 +220,7 @@ extension Disk {
 
     /// Names that belong to macOS, to command line tools (no app bundle to look for) or to
     /// frameworks shared by many apps: never treated as leftovers.
-    static func sharedID(_ id: String) -> Bool {
+    @MainActor static func sharedID(_ id: String) -> Bool {
         let parts = id.split(separator: ".")
         if parts.contains("apple") { return true }
         let prefixes = ["org.cups.", "org.python.", "net.java.", "com.oracle.", "org.sparkle-project.", "com.firebase.",
@@ -203,6 +230,14 @@ extension Disk {
         if prefixes.contains(where: id.hasPrefix) { return true }
         // Registered with Launch Services somewhere else (inside another bundle, an SDK, a disk image).
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
+    }
+
+    static func stillLeftover(_ t: DiskTarget) async -> Bool {
+        if t.root.hasSuffix("/LaunchAgents"), let program = launchProgram(t.id), fm.fileExists(atPath: program) {
+            return false
+        }
+        guard let id = t.leftoverID else { return false }
+        return await !sharedID(id)
     }
 
     static func launchProgram(_ plist: String) -> String? {

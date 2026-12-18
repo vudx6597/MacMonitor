@@ -53,7 +53,7 @@ public enum QuickPurge {
         try await runAsAdministrator("""
             t=$(/usr/bin/mktemp) && printf '%s\\n' \(rule) > "$t" && /usr/sbin/visudo -cqf "$t" && \
             /usr/bin/install -m 0440 -o root -g wheel "$t" \(file); r=$?; /bin/rm -f "$t"; \
-            [ $r -eq 0 ] && \(purgeNow ? "/usr/sbin/purge" : "true"); exit $r
+            [ $r -eq 0 ] || exit $r; \(purgeNow ? "/usr/sbin/purge" : "true")
             """)
     }
 

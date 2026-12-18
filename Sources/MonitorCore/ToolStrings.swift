@@ -141,6 +141,13 @@ extension Language {
         Không chuyển được vào Thùng rác: %@|Could not move to the Trash: %@|无法移到废纸篓：%@|ゴミ箱に移動できませんでした：%@
         Đã tối ưu xong|Optimization finished|优化完成|最適化が完了しました
         %d tác vụ chưa chạy được|%d tasks could not run|%d 项任务未能运行|%d 件のタスクを実行できませんでした
+        Đã huỷ|Cancelled|已取消|キャンセルしました
+        Hoàn thành một phần|Partially completed|部分完成|一部完了
+        Thất bại|Failed|失败|失敗
+        Thay đổi RAM trống: %@|Change in free RAM: %@|可用内存变化：%@|空きメモリの変化：%@
+        Ngoài thư mục dự án đã chọn.|Outside the selected project folders.|不在所选项目文件夹内。|選択したプロジェクトフォルダの範囲外です。
+        Đã xoá %@ · Đã chuyển %@ vào Thùng rác|Deleted %@ · Moved %@ to the Trash|已删除 %@ · 已移到废纸篓 %@|%@ を削除 · %@ をゴミ箱に移動
+        Thay đổi dung lượng trống: %@|Free space change: %@|可用空间变化：%@|空き容量の変化：%@
         Đang mở, hãy thoát trước khi dọn|Open; quit it before cleaning|正在运行，请先退出再清理|起動中です。終了してから削除してください
         Đang quét…|Scanning…|正在扫描…|スキャン中…
         Đang theo dõi|Monitoring|正在监控|監視中

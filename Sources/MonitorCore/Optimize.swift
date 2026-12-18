@@ -3,7 +3,7 @@ import Foundation
 /// Maintenance tasks like `mo optimize`. Each one runs a fixed command; none takes user input.
 public struct Tune: Identifiable, Hashable, Sendable {
     public let id: String, title: String, detail: String, icon: String
-    /// Runs as root, all such tasks share one password prompt.
+    /// Runs as root through the shared administrator session.
     public let admin: Bool
     public let recommended: Bool
     let command: String
@@ -11,7 +11,7 @@ public struct Tune: Identifiable, Hashable, Sendable {
     public static var all: [Tune] {
         [
             Tune(id: "quicklook", title: L("Làm mới Quick Look"), detail: L("Xoá ảnh xem trước và biểu tượng đã lưu, sửa ảnh thu nhỏ sai"),
-                 icon: "eye", admin: false, recommended: true, command: "/usr/bin/qlmanage -r cache; /usr/bin/qlmanage -r"),
+                 icon: "eye", admin: false, recommended: true, command: "/usr/bin/qlmanage -r cache && /usr/bin/qlmanage -r"),
             Tune(id: "state", title: L("Dọn trạng thái cửa sổ cũ"), detail: L("Trạng thái cửa sổ đã lưu hơn 30 ngày của các ứng dụng"),
                  icon: "macwindow.on.rectangle", admin: false, recommended: true,
                  command: ""),
@@ -19,12 +19,12 @@ public struct Tune: Identifiable, Hashable, Sendable {
                  icon: "wrench.and.screwdriver", admin: false, recommended: true, command: ""),
             Tune(id: "launchservices", title: L("Xây lại Launch Services"), detail: L("Sửa danh sách Mở bằng bị trùng hoặc biểu tượng sai · mất khoảng một phút"),
                  icon: "square.grid.3x3", admin: false, recommended: false,
-                 command: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -gc; /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -r -f -domain local -domain system -domain user"),
+                 command: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -gc && /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -r -f -domain local -domain system -domain user"),
             Tune(id: "dock", title: L("Khởi động lại Dock"), detail: L("Sửa Dock, Launchpad hoặc Mission Control bị treo"),
                  icon: "dock.rectangle", admin: false, recommended: false, command: "/usr/bin/killall Dock"),
             Tune(id: "dns", title: L("Làm mới DNS"), detail: L("Xoá bộ nhớ đệm DNS khi trang web không vào được sau khi đổi mạng"),
                  icon: "network", admin: true, recommended: true,
-                 command: "/usr/bin/dscacheutil -flushcache; /usr/bin/killall -HUP mDNSResponder"),
+                 command: "/usr/bin/dscacheutil -flushcache && /usr/bin/killall -HUP mDNSResponder"),
             Tune(id: "purge", title: L("Giải phóng RAM"), detail: L("Xoá bộ nhớ đệm ổ đĩa trong RAM"),
                  icon: "memorychip", admin: true, recommended: true, command: "/usr/sbin/purge"),
             Tune(id: "periodic", title: L("Bảo trì định kỳ"), detail: L("Chạy các tác vụ dọn log hằng ngày, tuần, tháng của macOS"),
@@ -34,27 +34,67 @@ public struct Tune: Identifiable, Hashable, Sendable {
         ]
     }
 
-    /// Runs the tasks: user ones one by one, then every admin task under one prompt.
-    /// Returns an error message per failed task id.
-    public static func run(_ tasks: [Tune]) async -> [String: String] {
+    public enum Outcome: Equatable, Sendable {
+        case success, cancelled, failed(String)
+
+        public var error: String? {
+            switch self {
+            case .success: nil
+            case .cancelled: L("Đã huỷ")
+            case .failed(let message): message
+            }
+        }
+    }
+
+    public struct Report: Sendable {
+        public var results = [String: Outcome]()
+        public var disk = DiskResult()
+    }
+
+    public static func run(_ tasks: [Tune]) async -> Report {
         await Task.detached(priority: .userInitiated) {
-            var errors = [String: String]()
-            for t in tasks where !t.admin {
-                do {
-                    switch t.id {
-                    case "plist": try repairPreferences()
-                    case "state": try clearOldWindowState()
-                    default: try shell(t.command)
-                    }
-                } catch { errors[t.id] = error.localizedDescription }
-            }
-            let admin = tasks.filter(\.admin)
-            if !admin.isEmpty {
-                do { try await runAsAdministrator(admin.map(\.command).joined(separator: "; ")) }
-                catch { for t in admin { errors[t.id] = error.localizedDescription } }
-            }
-            return errors
+            await run(tasks, administrator: runAsAdministrator)
         }.value
+    }
+
+    static func run(_ tasks: [Tune], library: String = Disk.library,
+                    clean: ([DiskTarget]) async -> DiskResult = { await Disk.clean($0) },
+                    space: () -> Int64? = Disk.freeSpace,
+                    administrator: (String) async throws -> Void) async -> Report {
+        var report = Report()
+        let before = space()
+        for t in tasks where !t.admin {
+            do {
+                if t.id == "plist" || t.id == "state" {
+                    let state = t.id == "state"
+                    let folder = library + (state ? "Saved Application State" : "Preferences")
+                    let targets = try fileTargets(in: folder, state: state)
+                    let result = await clean(targets)
+                    report.disk.removed += result.removed
+                    report.disk.removedBytes += result.removedBytes
+                    report.disk.trashBytes += result.trashBytes
+                    report.disk.errors += result.errors
+                    if !result.errors.isEmpty { throw Failure(result.errors.joined(separator: "\n")) }
+                } else {
+                    try shell(t.command)
+                }
+                report.results[t.id] = .success
+            } catch { report.results[t.id] = .failed(error.localizedDescription) }
+        }
+        // Separate calls keep each exit status. After cancellation, do not prompt again.
+        var cancelled = false
+        for t in tasks where t.admin {
+            if cancelled { report.results[t.id] = .cancelled; continue }
+            do {
+                try await administrator(t.command)
+                report.results[t.id] = .success
+            } catch is Cancelled {
+                cancelled = true
+                report.results[t.id] = .cancelled
+            } catch { report.results[t.id] = .failed(error.localizedDescription) }
+        }
+        report.disk.recordChange(from: before, to: space())
+        return report
     }
 
     static func shell(_ command: String) throws {
@@ -67,51 +107,42 @@ public struct Tune: Identifiable, Hashable, Sendable {
         let data = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         // killall exits 1 when nothing matched; that is not a failure here.
-        guard p.terminationStatus == 0 || command.contains("killall") else {
+        guard p.terminationStatus == 0 || (command == "/usr/bin/killall Dock" && p.terminationStatus == 1) else {
             let reason = String(decoding: data, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? ""
             throw Failure(reason.isEmpty ? String(format: L("Mã thoát %d"), p.terminationStatus) : reason)
         }
     }
 
-    /// Removes saved window state older than 30 days. A missing folder means nothing to do.
-    static func clearOldWindowState() throws {
-        let folder = home + "/Library/Saved Application State"
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return }
-        let limit = Date().addingTimeInterval(-30 * 86_400)
-        var failed = [String]()
-        for name in names where name.hasSuffix(".savedState") {
+    /// Capture identity before inspecting contents. Disk.clean verifies it and the app again.
+    static func fileTargets(in folder: String, state: Bool) throws -> [DiskTarget] {
+        let names: [String]
+        do { names = try Disk.fm.contentsOfDirectory(atPath: folder) }
+        catch let e as CocoaError where state && e.code == .fileReadNoSuchFile { return [] }
+        let suffix = state ? ".savedState" : ".plist"
+        var targets = [DiskTarget]()
+        for name in names where name.hasSuffix(suffix) {
             let path = folder + "/" + name
-            var s = stat()
-            guard lstat(path, &s) == 0, s.st_mode & S_IFMT == S_IFDIR,
-                  Date(timeIntervalSince1970: TimeInterval(s.st_mtimespec.tv_sec)) < limit else { continue }
-            do { try FileManager.default.removeItem(atPath: path) } catch { failed.append(name) }
+            guard let stamp = FileStamp(path), Disk.safe(path, root: folder) else { continue }
+            if state {
+                guard stamp.type == S_IFDIR, Disk.old(path, days: 30) else { continue }
+            } else {
+                // Private preferences that cannot be read aren't evidence of corruption.
+                guard stamp.type == S_IFREG, stamp.size > 0, let data = Disk.fm.contents(atPath: path),
+                      (try? PropertyListSerialization.propertyList(from: data, format: nil)) == nil else { continue }
+            }
+            targets.append(DiskTarget(id: path, label: name, size: Disk.measure(path), recent: false,
+                                      kind: state ? .delete : .trash, root: folder,
+                                      apps: [String(name.dropLast(suffix.count))], days: state ? 30 : 0,
+                                      stamp: stamp, project: false, keepNewest: false, special: false))
         }
-        if !failed.isEmpty { throw Failure(String(format: L("Không xoá được: %@"), failed.joined(separator: ", "))) }
-    }
-
-    /// Moves preference files that are readable but not a valid property list to the Trash.
-    /// Files macOS keeps private (Messages, Contacts…) cannot be read and are left alone:
-    /// unreadable is not broken.
-    static func repairPreferences(in folder: String = home + "/Library/Preferences",
-                                  discard: (String) throws -> Void = {
-                                      try FileManager.default.trashItem(at: URL(fileURLWithPath: $0), resultingItemURL: nil)
-                                  }) throws {
-        var failed = [String]()
-        for name in try FileManager.default.contentsOfDirectory(atPath: folder) where name.hasSuffix(".plist") {
-            let path = folder + "/" + name
-            var s = stat()
-            guard lstat(path, &s) == 0, s.st_mode & S_IFMT == S_IFREG, s.st_size > 0,
-                  let data = FileManager.default.contents(atPath: path) else { continue }
-            guard (try? PropertyListSerialization.propertyList(from: data, format: nil)) == nil else { continue }
-            do { try discard(path) } catch { failed.append(name) }
-        }
-        if !failed.isEmpty { throw Failure(String(format: L("Không chuyển được vào Thùng rác: %@"), failed.joined(separator: ", "))) }
+        return targets
     }
 }
 
 /// One entry of the disk explorer (like `mo analyze`).
 public struct DiskNode: Identifiable, Hashable, Sendable {
     public let path: String, name: String, size: Int64, folder: Bool
+    let stamp: FileStamp
     public var id: String { path }
 
     /// The children of a folder with their sizes, largest first. Folders are measured in parallel.
@@ -123,9 +154,9 @@ public struct DiskNode: Identifiable, Hashable, Sendable {
                 guard let n = pending.popFirst() else { return }
                 group.addTask(priority: .utility) {
                     let p = path == "/" ? "/" + n : path + "/" + n
-                    var s = stat()
-                    guard lstat(p, &s) == 0, s.st_mode & S_IFMT != S_IFLNK else { return nil }
-                    return DiskNode(path: p, name: n, size: Disk.measure(p), folder: s.st_mode & S_IFMT == S_IFDIR)
+                    guard let stamp = FileStamp(p) else { return nil }
+                    return DiskNode(path: p, name: n, size: Disk.measure(p), folder: stamp.type == S_IFDIR,
+                                    stamp: stamp)
                 }
             }
             for _ in 0..<4 { next() }
@@ -142,10 +173,24 @@ public struct DiskNode: Identifiable, Hashable, Sendable {
     /// the home folder, except the standard folders themselves and protected data.
     public var removable: Bool { DiskNode.removable(path) }
 
+    func unchangedAndUnused(_ processes: [Item]) -> Bool {
+        !processes.contains { $0.path == path || $0.path.hasPrefix(path + "/") } && stamp.matches(path)
+    }
+
+    public func moveToTrash() async throws {
+        let rows = try snapshot()
+        try Task.checkCancellation()
+        guard removable, unchangedAndUnused(rows) else {
+            throw Failure(L("Tệp đã thay đổi hoặc vẫn đang được sử dụng. Chưa xoá."))
+        }
+        try Disk.fm.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+    }
+
     static func removable(_ path: String) -> Bool {
         guard path.hasPrefix(home + "/"), path.rangeOfCharacter(from: .controlCharacters) == nil,
               !path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else { return false }
         let parts = path.dropFirst(home.count + 1).split(separator: "/").map { $0.lowercased() }
+        guard !parts.isEmpty else { return false }
         let standard = ["library", "documents", "desktop", "downloads", "pictures", "movies", "music", "applications", "public"]
         if parts.count == 1 && standard.contains(parts[0]) { return false }
         if [".ssh", ".gnupg", ".aws", ".trash"].contains(parts[0]) { return false }

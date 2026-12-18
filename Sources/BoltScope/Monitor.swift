@@ -16,7 +16,7 @@ import MonitorCore
     var dashboardVisible = false { didSet { loop.dashboardVisible = dashboardVisible } }
     /// A RAM or disk clean is running (shared by the menu bar and the cleaner window).
     var cleaning = false
-    var lastClean: String?
+    var lastClean: MemoryReport?
 
     var cpuLimit: Int { didSet { defaults.set(cpuLimit, forKey: "cpuLimit"); refilter() } }
     var ramLimit: Int { didSet { defaults.set(ramLimit, forKey: "ramLimit"); refilter() } }
@@ -96,38 +96,26 @@ import MonitorCore
         }
     }
 
-    /// Quits apps, stops processes and drops the file cache, then measures how much RAM became free.
+    /// Runs only the selected actions, then measures the change in free RAM.
     func cleanMemory(apps: [OpenApp] = [], processes: [Item] = [], purge: Bool, force: Bool = false) async -> MemoryReport {
         guard !cleaning else { return MemoryReport() }
         cleaning = true
         defer { cleaning = false }
         status = L("Đang dọn RAM…")
         let before = memorySample()
-        var r = MemoryReport()
-        if !apps.isEmpty {
-            r.stubborn = await quit(apps, force: force)
-            r.quit = apps.filter { a in !r.stubborn.contains { $0.pid == a.pid } }.map(\.name)
+        var r = await MemoryReport.run(apps: apps, processes: processes, force: force, purge: purge) {
+            if try await purgeAllowed() { try await purgeDiskCache() }
         }
-        for p in processes {
-            do { try await perform(Request(p, .stop)); r.stopped.append(p.name) }
-            catch { r.failures.append(p.name + ": " + error.localizedDescription) }
-        }
-        if purge {
-            do {
-                if try await purgeAllowed() { try await purgeDiskCache() }
-                r.purged = true
-            } catch is Cancelled {
-            } catch {
-                r.failures.append(error.localizedDescription)
+        if r.status == .success || r.status == .partial {
+            try? await Task.sleep(for: .seconds(1)) // quitting apps hand their pages back gradually
+            let after = memorySample()
+            if before.memoryTotal > 0 && after.memoryTotal > 0 {
+                r.freeChange = Int64(after.memoryFree) - Int64(before.memoryFree)
+                system = afterWithDisk(after)
             }
         }
-        relieveOwnMemory()
-        try? await Task.sleep(for: .seconds(1)) // quitting apps hand their pages back gradually
-        let after = memorySample()
-        r.freed = Int64(after.memoryFree) - Int64(before.memoryFree)
-        lastClean = ([r.summary] + r.failures).joined(separator: "\n")
+        lastClean = r
         status = r.summary
-        system = afterWithDisk(after)
         return r
     }
 
@@ -201,22 +189,16 @@ import MonitorCore
     }
 }
 
-struct MemoryReport {
-    var freed: Int64 = 0
-    var quit = [String](), stopped = [String](), failures = [String]()
-    var stubborn = [OpenApp]()
-    var purged = false
+extension MemoryReport {
+    var summary: String { ([title] + details).joined(separator: " · ") }
 
-    var summary: String {
-        ([String(format: L("Đã giải phóng %@"), bytes(max(freed, 0), memory: true))] + actions).joined(separator: " · ")
-    }
-
-    /// What was done, without the freed amount.
-    var actions: [String] {
-        var parts = [String]()
-        if !quit.isEmpty { parts.append(String(format: L("thoát %d ứng dụng"), quit.count)) }
-        if !stopped.isEmpty { parts.append(String(format: L("dừng %d tiến trình"), stopped.count)) }
-        if purged { parts.append(L("đã xoá bộ nhớ đệm")) }
+    var details: [String] {
+        var parts = actions
+        if cancelled && status != .cancelled { parts.append(L("Đã huỷ nhập mật khẩu.")) }
+        if let freeChange {
+            let change = (freeChange > 0 ? "+" : "") + bytes(freeChange, memory: true)
+            parts.append(String(format: L("Thay đổi RAM trống: %@"), change))
+        }
         return parts
     }
 }

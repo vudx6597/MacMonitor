@@ -287,7 +287,24 @@ struct DoneView<Extra: View>: View {
     }
 }
 
+extension DiskResult {
+    var diskSummary: String {
+        let files = String(format: L("Đã xoá %@ · Đã chuyển %@ vào Thùng rác"), bytes(removedBytes), bytes(trashBytes))
+        let delta = freeSpaceChange.map { ($0 > 0 ? "+" : "") + bytes($0) } ?? "—"
+        return files + "\n" + String(format: L("Thay đổi dung lượng trống: %@"), delta)
+    }
+}
+
 extension DoneView where Extra == EmptyView {
+    init(result: DiskResult, colors: [Color], close: @escaping () -> Void) {
+        // Trash bytes are not freed yet, so the headline counts only what was deleted.
+        self.init(ok: result.errors.isEmpty,
+                  title: result.removedBytes > 0 ? String(format: L("Đã giải phóng %@"), bytes(result.removedBytes))
+                      : String(format: L("%d mục đã dọn"), result.removed),
+                  subtitle: String(format: L("%d mục đã dọn"), result.removed) + "\n" + result.diskSummary,
+                  errors: result.errors, colors: colors, close: close)
+    }
+
     init(ok: Bool, title: String, subtitle: String, errors: [String] = [], colors: [Color], close: @escaping () -> Void) {
         self.init(ok: ok, title: title, subtitle: subtitle, errors: errors, colors: colors, close: close) { EmptyView() }
     }

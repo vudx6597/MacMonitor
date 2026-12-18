@@ -25,7 +25,8 @@ struct CleanPane: View {
     var body: some View {
         ZStack {
             if let r = result {
-                done(r).transition(.opacity.combined(with: .scale(scale: 0.96)))
+                DoneView(result: r, colors: Self.hero) { result = nil }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if work != nil {
                 scanning.transition(.opacity)
             } else if !scanned {
@@ -126,32 +127,6 @@ struct CleanPane: View {
         FloatingBar(value: bytes(total), caption: String(format: L("%d mục đã chọn"), selected.count),
                     action: L("Dọn dẹp"), colors: Self.hero, symbol: "sparkles", busy: monitor.cleaning,
                     disabled: chosen.isEmpty) { confirm = true }
-    }
-
-    private func done(_ r: DiskResult) -> some View {
-        VStack(spacing: 20) {
-            Orb(symbol: r.errors.isEmpty ? "checkmark" : "exclamationmark",
-                colors: r.errors.isEmpty ? [.green, .mint] : [.orange, .yellow], size: 150, pop: true)
-            VStack(spacing: 6) {
-                Text(String(format: L("Đã giải phóng %@"), bytes(r.freed)))
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                Text(String(format: L("%d mục đã dọn"), r.removed)).foregroundStyle(.secondary)
-            }
-            if !r.errors.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(String(format: L("%d mục không dọn được"), r.errors.count)).font(.callout.weight(.semibold))
-                    ScrollView {
-                        Text(r.errors.prefix(60).joined(separator: "\n"))
-                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 120)
-                }
-                .padding(14).frame(maxWidth: 520).glassCard(14)
-            }
-            BigButton(title: L("Xong"), colors: Self.hero) { result = nil }
-        }
-        .padding(30)
     }
 
     // MARK: Cards
@@ -301,7 +276,7 @@ struct CleanPane: View {
                 // Awaited directly (not detached) so Cancel and leaving the pane stop the walk.
                 let found = try await Disk.scan { title in Task { @MainActor in progress = title } }
                 categories = found
-                chosen = Set(found.filter(\.automatic).flatMap(\.targets).filter { !$0.recent }.map(\.id))
+                chosen = Set(found.flatMap(\.automaticIDs))
                 scanned = true
             } catch {}
             work = nil
@@ -310,6 +285,7 @@ struct CleanPane: View {
 
     private func clean() {
         let list = selected
+        guard !monitor.cleaning, !list.isEmpty else { return }
         monitor.cleaning = true
         Task {
             let r = await Disk.clean(list)

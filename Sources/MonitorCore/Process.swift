@@ -49,7 +49,10 @@ public struct Item: Identifiable, Hashable, Sendable {
     /// launchd plist that starts this executable, if any.
     public var autostart: String?
     /// Where "Stop and delete" would move to the Trash; nil when not allowed.
-    public var trashURL: URL?
+    public var trashURL: URL? {
+        didSet { trashIdentity = trashURL.flatMap { FileStamp($0.path) } }
+    }
+    private(set) var trashIdentity: FileStamp?
     public var trusted = false
     /// This process plus all its descendants, hidden ones included. Nil without descendants.
     public var group: Totals?
@@ -81,7 +84,11 @@ public struct Item: Identifiable, Hashable, Sendable {
     }
 
     /// Still the same process: same PID, start time and executable.
-    public var isLive: Bool { start != 0 && birth(pid) == start && pathOf(pid) == path }
+    public var isLive: Bool { matches(start: birth(pid), path: pathOf(pid)) }
+
+    func matches(start: UInt64, path: String) -> Bool {
+        start != 0 && self.start == start && !path.isEmpty && self.path == path
+    }
 
     /// Checks the disk, so call it off the main thread.
     public func resolveTrashTarget() -> URL? {
@@ -126,5 +133,33 @@ public func snapshot() throws -> [Item] {
             if !real.isEmpty { i.path = real }
         }
         return i
+    }
+}
+
+/// Shared only by readers. Keep the complete ps rows, including quiet and Apple helpers.
+/// A scheduled scan refreshes them unless another reader just finished the same work.
+/// Destructive operations always call snapshot() directly.
+package final class ProcessSamples: @unchecked Sendable {
+    package static let shared = ProcessSamples()
+    private let lock = NSLock()
+    private let now: () -> ContinuousClock.Instant
+    private let collect: () throws -> [Item]
+    private var latest: (at: ContinuousClock.Instant, rows: [Item])?
+
+    init(now: @escaping () -> ContinuousClock.Instant = { .now },
+         collect: @escaping () throws -> [Item] = snapshot) {
+        self.now = now
+        self.collect = collect
+    }
+
+    package func rows(refresh: Bool = false) throws -> [Item] {
+        let requested = now()
+        lock.lock(); defer { lock.unlock() }
+        if let latest, now() <= latest.at + .seconds(1), !refresh || latest.at >= requested {
+            return latest.rows
+        }
+        let rows = try collect()
+        latest = (now(), rows)
+        return rows
     }
 }

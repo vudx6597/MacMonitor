@@ -18,7 +18,7 @@ struct ProjectsPane: View {
         let extra = saved.split(separator: "\n").map(String.init)
         return Array(NSOrderedSet(array: Disk.defaults + extra)) as? [String] ?? extra
     }
-    private var selected: [DiskTarget] { found.filter { chosen.contains($0.id) } }
+    private var selected: [DiskTarget] { Disk.inProjects(found.filter { chosen.contains($0.id) }, roots: roots) }
     private var total: Int64 { selected.reduce(0) { $0 + $1.size } }
 
     private let colors = Pane.projects.colors
@@ -26,8 +26,7 @@ struct ProjectsPane: View {
     var body: some View {
         ZStack {
             if let r = result {
-                DoneView(ok: r.errors.isEmpty, title: String(format: L("Đã giải phóng %@"), bytes(r.freed)),
-                         subtitle: String(format: L("%d mục đã dọn"), r.removed), errors: r.errors, colors: colors) { result = nil }
+                DoneView(result: r, colors: colors) { result = nil }
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if work != nil {
                 StageView(symbol: "magnifyingglass", colors: colors, title: L("Đang quét…"),
@@ -143,7 +142,7 @@ struct ProjectsPane: View {
             .padding(.horizontal, 20)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .disabled(work != nil)
+        .disabled(work != nil || monitor.cleaning)
     }
 
     private func icon(_ path: String) -> String {
@@ -170,6 +169,8 @@ struct ProjectsPane: View {
 
     private func remove(_ r: String) {
         saved = saved.split(separator: "\n").map(String.init).filter { $0 != r }.joined(separator: "\n")
+        found = Disk.inProjects(found, roots: roots)
+        chosen.formIntersection(found.map(\.id))
     }
 
     private func scan(keepResult: Bool = false) {
@@ -179,8 +180,8 @@ struct ProjectsPane: View {
         work = Task {
             do {
                 let targets = try await Disk.projects(roots: list) { p in Task { @MainActor in progress = p } }
-                found = targets
-                chosen = Set(targets.filter { !$0.recent }.map(\.id))
+                found = Disk.inProjects(targets, roots: roots)
+                chosen = Set(found.filter { !$0.recent }.map(\.id))
                 scanned = true
             } catch {}
             work = nil
@@ -188,10 +189,11 @@ struct ProjectsPane: View {
     }
 
     private func clean() {
-        let list = selected
+        let list = selected, current = roots
+        guard !monitor.cleaning, !list.isEmpty else { return }
         monitor.cleaning = true
         Task {
-            result = await Disk.clean(list)
+            result = await Disk.clean(list, roots: current)
             monitor.cleaning = false
             monitor.refreshIfRunning()
             scan(keepResult: true)

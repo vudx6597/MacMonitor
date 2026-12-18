@@ -30,6 +30,36 @@ public struct CleanCategory: Identifiable, Sendable {
     public var targets: [DiskTarget] = []
     public var errors: [String] = []
     public var size: Int64 { targets.reduce(0) { $0 + $1.size } }
+    public var automaticIDs: [String] {
+        guard automatic, section != .large else { return [] }
+        return targets.filter { !$0.recent && $0.kind == .delete }.map(\.id)
+    }
+}
+
+/// A scan describes this particular file, not whatever later occupies the path.
+struct FileStamp: Hashable, Sendable {
+    let device: dev_t, inode: ino_t, type: mode_t, size: Int64
+    let modified: time_t, changed: time_t
+    private let modifiedNS: Int, changedNS: Int
+
+    init?(_ path: String) {
+        var s = stat()
+        guard lstat(path, &s) == 0, s.st_mode & S_IFMT != S_IFLNK else { return nil }
+        self.init(s)
+    }
+
+    init(_ s: stat) {
+        device = s.st_dev
+        inode = s.st_ino
+        type = s.st_mode & S_IFMT
+        size = s.st_size
+        modified = s.st_mtimespec.tv_sec
+        modifiedNS = s.st_mtimespec.tv_nsec
+        changed = s.st_ctimespec.tv_sec
+        changedNS = s.st_ctimespec.tv_nsec
+    }
+
+    func matches(_ path: String) -> Bool { FileStamp(path) == self }
 }
 
 public struct DiskTarget: Identifiable, Sendable {
@@ -50,14 +80,23 @@ public struct DiskTarget: Identifiable, Sendable {
     /// Changed within the last week: listed but not selected automatically.
     public let recent: Bool
     public let kind: Kind
-    let root: String, apps: [String], days: Int, inode: ino_t, device: dev_t
+    let root: String
+    var apps: [String]
+    let days: Int
+    var stamp: FileStamp?
     let project: Bool, keepNewest: Bool, special: Bool
+    var leftoverID: String?
 }
 
 public struct DiskResult: Sendable {
-    public var freed: Int64 = 0
+    public var removedBytes: Int64 = 0, trashBytes: Int64 = 0
+    public var freeSpaceChange: Int64?
     public var removed = 0
     public var errors = [String]()
+
+    mutating func recordChange(from before: Int64?, to after: Int64?) {
+        if let before, let after { freeSpaceChange = after - before }
+    }
 }
 
 public enum Disk {
@@ -168,14 +207,15 @@ public enum Disk {
 
     /// Bundle ids and names of running apps, plus executable names of this user's processes
     /// (Ollama, Docker and others run without a Dock icon).
-    static func running() async -> Set<String> {
+    static func running(reuseSample: Bool = true) async throws -> Set<String> {
+        let rows = try reuseSample ? ProcessSamples.shared.rows() : snapshot()
         var live = await MainActor.run {
             Set(NSWorkspace.shared.runningApplications.flatMap {
                 [$0.bundleIdentifier, $0.localizedName].compactMap { $0?.lowercased() }
             })
         }
         let me = getuid()
-        for row in (try? snapshot()) ?? [] where row.uid == me { live.insert(row.name.lowercased()) }
+        for row in rows where row.uid == me { live.insert(row.name.lowercased()) }
         return live
     }
 
@@ -250,7 +290,7 @@ public enum Disk {
         let live: Set<String>
         /// Checked candidates, measured together by `done()`.
         private struct Pending: Sendable {
-            let path: String, root: String, inode: ino_t, device: dev_t, apps: [String], days: Int
+            let path: String, root: String, stamp: FileStamp, apps: [String], days: Int
             let kind: DiskTarget.Kind, label: String?, project: Bool, keepNewest: Bool, special: Bool
         }
         private var pending = [Pending]()
@@ -265,9 +305,8 @@ public enum Disk {
                           keepNewest: Bool = false, special: Bool = false) {
             guard !Task.isCancelled, !Disk.busy(apps, live), Disk.safe(path, root: root),
                   Disk.old(path, days: days) else { return }
-            var s = stat()
-            guard lstat(path, &s) == 0, s.st_mode & S_IFMT != S_IFLNK else { return }
-            pending.append(Pending(path: path, root: root, inode: s.st_ino, device: s.st_dev, apps: apps, days: days,
+            guard let stamp = FileStamp(path) else { return }
+            pending.append(Pending(path: path, root: root, stamp: stamp, apps: apps, days: days,
                                    kind: kind, label: label, project: project, keepNewest: keepNewest, special: special))
         }
 
@@ -284,7 +323,8 @@ public enum Disk {
                     next += 1
                     group.addTask(priority: .utility) {
                         (i, Result { t.kind == .trash ? Disk.measure(t.path)
-                            : try Disk.walk(t.path, root: t.root, device: t.device, special: t.special) })
+                            : try Disk.walk(t.path, root: t.root, device: t.stamp.device,
+                                            inode: t.stamp.inode, special: t.special) })
                     }
                 }
                 while next < min(6, items.count) { start() }
@@ -302,8 +342,9 @@ public enum Disk {
                     category.targets.append(DiskTarget(
                         id: t.path, label: t.label ?? (t.path as NSString).lastPathComponent, size: size,
                         recent: t.project && !Disk.old(t.path, days: 7), kind: t.kind, root: t.root, apps: t.apps,
-                        days: t.days, inode: t.inode, device: t.device, project: t.project,
-                        keepNewest: t.keepNewest, special: t.special))
+                        days: t.days, stamp: t.stamp, project: t.project,
+                        keepNewest: t.keepNewest, special: t.special,
+                        leftoverID: category.section == .leftovers ? t.apps.first : nil))
                 case .failure(let error)? where !(error is CancellationError):
                     category.errors.append(error.localizedDescription)
                 default: break
@@ -396,7 +437,7 @@ public enum Disk {
     }
 
     public static func scan(progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> [CleanCategory] {
-        let live = await running()
+        let live = try await running()
         var result = [CleanCategory]()
         func start(_ title: String, _ detail: String, _ icon: String, _ section: CleanSection,
                    auto: Bool = false, warning: String? = nil) -> Collector {
@@ -509,7 +550,7 @@ public enum Disk {
         if let info = try? run("/usr/bin/tmutil", ["listlocalsnapshotdates", "/"]), info.status == 0 {
             for date in info.output.split(separator: "\n").map(String.init) where snapshotDate(date) {
                 c.category.targets.append(DiskTarget(id: "snapshot:" + date, label: date, size: 0, recent: false,
-                                                     kind: .snapshot, root: "/", apps: [], days: 0, inode: 0, device: 0,
+                                                     kind: .snapshot, root: "/", apps: [], days: 0, stamp: nil,
                                                      project: false, keepNewest: false, special: false))
             }
         }
@@ -540,7 +581,29 @@ public enum Disk {
             files(root, root, root.hasSuffix("Caches") ? 5 : 1)
         }
         try await finish(c)
-        return result
+        return merged(result)
+    }
+
+    /// Keep the recoverable action and all running-app exclusions, regardless of scan order.
+    private static func preferred(_ targets: [DiskTarget]) -> [String: DiskTarget] {
+        Dictionary(targets.map { ($0.id, $0) }, uniquingKeysWith: { first, next in
+            var winner = next.kind == .trash ? next : first
+            winner.apps = Array(Set(first.apps + next.apps))
+            if first.stamp != next.stamp { winner.stamp = nil }
+            return winner
+        })
+    }
+
+    static func merged(_ categories: [CleanCategory]) -> [CleanCategory] {
+        var remaining = preferred(categories.flatMap(\.targets))
+        return categories.map { category in
+            var category = category
+            category.targets = category.targets.compactMap { t in
+                guard remaining[t.id]?.kind == t.kind else { return nil }
+                return remaining.removeValue(forKey: t.id)
+            }
+            return category
+        }
     }
 
     static func snapshotDate(_ s: String) -> Bool {
@@ -553,9 +616,8 @@ public enum Disk {
     public static func projects(roots: [String], progress: @escaping @Sendable (String) -> Void = { _ in })
         async throws -> [DiskTarget]
     {
-        let live = await running()
         var c = Collector(category: CleanCategory(id: "projects", title: "", detail: "", icon: "", section: .developer,
-                                                  automatic: false), live: live)
+                                                  automatic: false), live: [])
         func explore(_ path: String, _ root: String, _ depth: Int) {
             guard depth > 0, !Task.isCancelled, let names = try? fm.contentsOfDirectory(atPath: path) else { return }
             for n in names {
@@ -581,6 +643,11 @@ public enum Disk {
         return found.targets.sorted { $0.size > $1.size }
     }
 
+    /// A remaining ancestor or nested root may still cover a previously scanned path.
+    public static func inProjects(_ targets: [DiskTarget], roots: [String]) -> [DiskTarget] {
+        targets.filter { t in t.project && roots.contains { t.id.hasPrefix($0 + "/") } }
+    }
+
     // MARK: Clean
 
     // Do not pass paths under user-writable parents through the password prompt.
@@ -588,8 +655,7 @@ public enum Disk {
         guard t.kind == .admin, safe(t.id, root: t.root), old(t.id, days: 7) else { return false }
         var p = t.id
         var info = stat()
-        guard lstat(p, &info) == 0, info.st_ino == t.inode, info.st_dev == t.device,
-              info.st_mode & S_IFMT == S_IFREG else { return false }
+        guard let stamp = t.stamp, stamp.type == S_IFREG, stamp == FileStamp(p) else { return false }
         while p != "/" {
             guard lstat(p, &info) == 0, info.st_uid == 0, info.st_mode & 0o022 == 0, access(p, W_OK) != 0
             else { return false }
@@ -598,65 +664,92 @@ public enum Disk {
         return true
     }
 
-    static func freeSpace() -> Int64 {
+    static func freeSpace() -> Int64? {
         let values = try? URL(fileURLWithPath: home).resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        return Int64(values?.volumeAvailableCapacity ?? 0)
+        return values?.volumeAvailableCapacity.map { Int64($0) }
     }
 
-    public static func clean(_ selected: [DiskTarget]) async -> DiskResult {
+    public static func clean(_ selected: [DiskTarget], roots: [String] = []) async -> DiskResult {
+        await clean(selected, roots: roots, admin: runAsAdministrator, trash: {
+            try fm.trashItem(at: URL(fileURLWithPath: $0), resultingItemURL: nil)
+        })
+    }
+
+    static func clean(_ selected: [DiskTarget], roots: [String] = [],
+                      admin: (String) async throws -> Void, trash: (String) throws -> Void,
+                      running: () async throws -> Set<String> = { try await Disk.running(reuseSample: false) },
+                      privileged: (DiskTarget) -> Bool = privilegedFile, space: () -> Int64? = freeSpace)
+        async -> DiskResult
+    {
         var result = DiskResult()
-        let before = freeSpace()
-        let live = await running()
-        var privileged = [String]()
-        var privilegedSize: Int64 = 0
-        var freed: Int64 = 0
-        for t in selected {
+        let before = space()
+        var remaining = preferred(selected)
+        var cancelled = false
+        for target in selected {
+            guard let t = remaining.removeValue(forKey: target.id) else { continue }
             let p = t.id
             do {
-                guard !busy(t.apps, live) else { throw Failure(p + " · " + L("Đang mở, hãy thoát trước khi dọn")) }
+                try Task.checkCancellation()
+                if cancelled && (t.kind == .snapshot || t.kind == .admin) { throw Cancelled() }
                 if t.kind == .snapshot {
                     let date = String(p.dropFirst("snapshot:".count))
-                    guard snapshotDate(date) else { throw Failure(p) }
-                    privileged.append("/usr/bin/tmutil deletelocalsnapshots " + date)
+                    guard p == "snapshot:" + date, snapshotDate(date) else { throw Failure(L("Không đọc được snapshot Time Machine.")) }
+                    try await admin("/usr/bin/tmutil deletelocalsnapshots " + date)
+                    result.removed += 1
                     continue
                 }
-                var s = stat()
-                guard safe(p, root: t.root), lstat(p, &s) == 0, s.st_ino == t.inode, s.st_dev == t.device,
-                      old(p, days: t.days), !t.project || (projectRoot(t.root) && marked(p)),
+                let changed = Failure(L("Tệp đã thay đổi hoặc vẫn đang được sử dụng. Chưa xoá."))
+                guard let file = t.stamp, safe(p, root: t.root), file == FileStamp(p) else { throw changed }
+                if t.project {
+                    guard roots.contains(where: { p.hasPrefix($0 + "/") && projectRoot($0) }) else {
+                        throw Failure(L("Ngoài thư mục dự án đã chọn."))
+                    }
+                }
+                if t.kind == .delete {
+                    // Check the whole tree for sockets and other volumes before removing anything.
+                    _ = try walk(p, root: t.root, device: file.device, inode: file.inode, special: t.special)
+                }
+                if t.leftoverID != nil {
+                    guard await stillLeftover(t) else { throw changed }
+                }
+                if !t.apps.isEmpty {
+                    let live = try await running()
+                    guard !busy(t.apps, live) else { throw Failure(L("Đang mở, hãy thoát trước khi dọn")) }
+                }
+                try Task.checkCancellation()
+                guard safe(p, root: t.root), file == FileStamp(p), old(p, days: t.days),
+                      !t.project || marked(p),
                       try !t.keepNewest || versions(t.root).dropFirst(2).contains((p as NSString).lastPathComponent)
-                else { throw Failure(p) }
+                else { throw changed }
                 switch t.kind {
                 case .trash:
-                    try fm.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)
+                    try trash(p)
+                    result.trashBytes += t.size
                 case .admin:
-                    guard privilegedFile(t) else { throw Failure(p) }
-                    privileged.append("/bin/rm -f -- " + shellQuote(p))
-                    privilegedSize += t.size
+                    guard privileged(t) else { throw Failure(L("Không xác minh được tệp.")) }
+                    // Recheck after the password dialog too. Do not silently count a missing file.
+                    let expected = "\(file.device):\(file.inode):\(file.modified):\(file.changed):\(file.size)"
+                    let path = shellQuote(p)
+                    try await admin("[ ! -L \(path) ] && [ \"$(/usr/bin/stat -f '%d:%i:%m:%c:%z' \(path))\" = '\(expected)' ] && /bin/rm -- \(path)")
+                    result.removedBytes += t.size
                 case .delete:
-                    // Measure first: a socket or another volume inside stops before anything is removed.
-                    _ = try walk(p, root: t.root, device: t.device, inode: t.inode, special: t.special)
-                    freed += try walk(p, root: t.root, device: t.device, deleting: true, inode: t.inode, special: t.special)
+                    result.removedBytes += try walk(p, root: t.root, device: file.device, deleting: true,
+                                                    inode: file.inode, special: t.special)
                 case .snapshot: break
                 }
                 result.removed += 1
             } catch let partial as Partial {
-                freed += partial.freed
+                result.removedBytes += partial.freed
                 result.errors.append(partial.localizedDescription)
+            } catch is Cancelled {
+                cancelled = true
+                result.errors.append(p + " · " + L("Đã huỷ"))
             } catch {
-                result.errors.append(error.localizedDescription)
+                result.errors.append(p + " · " + error.localizedDescription)
             }
         }
-        if !privileged.isEmpty {
-            do {
-                try await runAsAdministrator(privileged.joined(separator: "; "))
-                result.removed += privileged.count
-                freed += privilegedSize
-            } catch {
-                result.errors.append(error.localizedDescription)
-            }
-        }
-        // APFS reports free space late, so count what was removed and use the volume as a floor.
-        result.freed = max(freed, freeSpace() - before)
+        // APFS may reclaim blocks later. This signed observation is separate from file sizes.
+        result.recordChange(from: before, to: space())
         return result
     }
 }

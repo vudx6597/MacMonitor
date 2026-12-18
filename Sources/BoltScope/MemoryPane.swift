@@ -28,9 +28,8 @@ struct MemoryPane: View {
     var body: some View {
         ZStack {
             if let r = report {
-                DoneView(ok: r.failures.isEmpty && r.stubborn.isEmpty,
-                         title: String(format: L("Đã giải phóng %@"), bytes(UInt64(max(0, r.freed)), memory: true)),
-                         subtitle: r.actions.joined(separator: " · "), errors: r.failures, colors: colors) { report = nil } extra: {
+                DoneView(ok: r.status == .success, title: r.title,
+                         subtitle: r.details.joined(separator: " · "), errors: r.failures, colors: colors) { report = nil } extra: {
                     if !r.stubborn.isEmpty {
                         HStack {
                             Text(String(format: L("Chưa thoát: %@"), r.stubborn.map(\.name).joined(separator: ", "))).font(.callout)
@@ -215,13 +214,17 @@ struct MemoryPane: View {
         }
     }
 
-    private func reload() async {
+    @MainActor private func reload() async {
         loading = true
         defer { loading = false }
+        let open = runningApps()
+        (apps, processes) = await Task.detached(priority: .userInitiated) {
+            let rows = (try? ProcessSamples.shared.rows()) ?? []
+            // AppKit can already know about a PID reused since the last sample.
+            let appPIDs = Set(open.map(\.pid))
+            return (measure(open, rows), looseProcesses(rows).filter { !appPIDs.contains($0.pid) })
+        }.value
         chosen.removeAll()
-        let rows = (try? await Task.detached { try snapshot() }.value) ?? []
-        apps = measure(runningApps(), rows)
-        processes = looseProcesses(rows)
     }
 
     private func clean() {

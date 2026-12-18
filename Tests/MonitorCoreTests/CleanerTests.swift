@@ -150,7 +150,7 @@ private func process(_ path: String, _ ram: Double) -> Item {
     #expect(fm.fileExists(atPath: keep))
 }
 
-@Test func sharedNamesAreNeverLeftovers() {
+@MainActor @Test func sharedNamesAreNeverLeftovers() {
     for id in ["group.com.apple.mail", "com.apple.safari", "org.cups.printingprefs", "org.python.python",
                "net.java.openjdk.java", "org.sparkle-project.sparkle.autoupdate", "com.android.emulator"] {
         #expect(Disk.sharedID(id), "\(id)")
@@ -196,7 +196,7 @@ private func process(_ path: String, _ ram: Double) -> Item {
     try PropertyListSerialization.data(fromPropertyList: ["b": 2], format: .xml, options: 0)
         .write(to: URL(fileURLWithPath: folder + "/private.plist"))
     chmod(folder + "/private.plist", 0) // like files macOS keeps private
-    var discarded = [String]()
-    try Tune.repairPreferences(in: folder) { discarded.append(($0 as NSString).lastPathComponent) }
-    #expect(discarded == ["broken.plist"])
+    let broken = try Tune.fileTargets(in: folder, state: false)
+    #expect(broken.map(\.label) == ["broken.plist"])
+    #expect(broken.allSatisfy { $0.kind == .trash })
 }

@@ -45,6 +45,11 @@ func diskBytes() -> (read: UInt64, written: UInt64)? {
     return (read, written)
 }
 
+/// A reset invalidates just this counter's interval, never the opposite direction.
+func diskRate(_ value: UInt64, since previous: UInt64, seconds: Double) -> Double? {
+    value >= previous && seconds > 0 ? Double(value - previous) / seconds : nil
+}
+
 /// Keeps the previous counters so CPU and disk I/O can be turned into rates.
 final class SystemProbe {
     private var ticks: CPUTicks?
@@ -68,10 +73,10 @@ final class SystemProbe {
         }
         let now = DispatchTime.now().uptimeNanoseconds
         if let d = diskBytes() {
-            if let p = disk, now > p.at, d.read >= p.read, d.written >= p.written {
+            if let p = disk, now > p.at {
                 let seconds = Double(now - p.at) / 1e9
-                s.diskRead = Double(d.read - p.read) / seconds
-                s.diskWrite = Double(d.written - p.written) / seconds
+                s.diskRead = diskRate(d.read, since: p.read, seconds: seconds)
+                s.diskWrite = diskRate(d.written, since: p.written, seconds: seconds)
             }
             disk = (d.read, d.written, now)
         }

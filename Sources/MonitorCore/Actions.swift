@@ -20,8 +20,8 @@ public struct Request: Identifiable, Sendable {
 
     public init(_ item: Item, _ action: Action, escalated: Bool = false) {
         self.item = item; self.action = action; self.escalated = escalated
-        file = action == .trash ? item.resolveTrashTarget() : nil
-        identity = file.flatMap(fileID)
+        file = action == .trash ? item.trashURL : nil
+        identity = action == .trash ? item.trashIdentity.map { "\($0.device)-\($0.inode)" } : nil
     }
 
     public var forceful: Bool { action == .force || escalated }
@@ -38,24 +38,22 @@ public struct StillRunning: LocalizedError {
     public var errorDescription: String? { String(format: L("%@ chưa thoát sau %d giây."), request.item.name, seconds) }
 }
 
-func fileID(_ url: URL) -> String? {
-    guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
-          let dev = a[.systemNumber], let ino = a[.systemFileNumber] else { return nil }
-    return "\(dev)-\(ino)"
-}
-
 public func perform(_ r: Request) async throws {
     let i = r.item
     guard i.controllable, i.isLive else { throw Failure(L("Tiến trình đã thay đổi hoặc được bảo vệ.")) }
     if r.action == .trash {
-        guard let f = r.file, i.resolveTrashTarget() == f, r.identity != nil, fileID(f) == r.identity else {
+        guard let f = r.file, i.resolveTrashTarget() == f, i.trashIdentity?.matches(f.path) == true else {
             throw Failure(L("Không xác minh được tệp."))
         }
     }
     // Apps get a normal quit (like ⌘Q) so they can ask to save; everything else gets a signal.
-    if !r.forceful, let app = NSRunningApplication(processIdentifier: i.pid),
-       app.activationPolicy != .prohibited, app.terminate() {
-    } else {
+    let sent = await MainActor.run {
+        guard !r.forceful, let app = NSRunningApplication(processIdentifier: i.pid),
+              app.activationPolicy != .prohibited, i.isLive else { return false }
+        return app.terminate()
+    }
+    if !sent {
+        guard i.isLive else { throw Failure(L("Tiến trình đã thay đổi hoặc được bảo vệ.")) }
         guard kill(i.pid, r.forceful ? SIGKILL : SIGTERM) == 0 else { throw Failure(String(cString: strerror(errno))) }
     }
     let seconds = r.forceful ? 3 : 8
@@ -70,7 +68,7 @@ public func perform(_ r: Request) async throws {
     if let f = r.file {
         let rows = try snapshot()
         guard !rows.contains(where: { $0.path == f.path || $0.path.hasPrefix(f.path + "/") }),
-              i.resolveTrashTarget() == f, fileID(f) == r.identity else {
+              i.resolveTrashTarget() == f, i.trashIdentity?.matches(f.path) == true else {
             throw Failure(L("Tệp đã thay đổi hoặc vẫn đang được sử dụng. Chưa xoá."))
         }
         try FileManager.default.trashItem(at: f, resultingItemURL: nil)

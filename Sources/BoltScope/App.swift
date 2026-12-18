@@ -116,9 +116,15 @@ struct MenuPanel: View {
             }
             .buttonStyle(GradientButton(colors: Pane.memory.colors, height: 44))
             .disabled(monitor.cleaning)
-            if let result = monitor.lastClean {
-                Label(result, systemImage: "checkmark.circle.fill")
-                    .font(.caption).foregroundStyle(.green).lineLimit(2)
+            if let result = monitor.lastClean, !monitor.cleaning {
+                let (icon, tint): (String, Color) = switch result.status {
+                case .success: ("checkmark.circle.fill", .green)
+                case .partial: ("exclamationmark.triangle.fill", .orange)
+                case .cancelled: ("minus.circle", .secondary)
+                case .failed: ("xmark.circle.fill", .red)
+                }
+                Label(([result.summary] + result.failures).joined(separator: "\n"), systemImage: icon)
+                    .font(.caption).foregroundStyle(tint).lineLimit(2)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             HStack(spacing: 8) {

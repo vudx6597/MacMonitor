@@ -54,7 +54,7 @@ struct AnalyzePane: View {
         .onDisappear { work?.cancel() }
         .confirmationDialog(String(format: L("Chuyển %@ vào Thùng rác?"), trash?.name ?? ""), isPresented: Binding(
             get: { trash != nil }, set: { if !$0 { trash = nil } }), presenting: trash) { n in
-            Button(L("Chuyển vào Thùng rác"), role: .destructive) { remove(n) }
+            Button(L("Chuyển vào Thùng rác"), role: .destructive) { Task { await remove(n) } }
             Button(L("Huỷ"), role: .cancel) {}
         } message: { n in
             Text(n.path + "\n" + bytes(n.size))
@@ -175,14 +175,18 @@ struct AnalyzePane: View {
         if panel.runModal() == .OK, let url = panel.url { open(url.path) }
     }
 
-    private func remove(_ n: DiskNode) {
-        guard n.removable else { return }
+    private func remove(_ n: DiskNode) async {
+        guard !monitor.cleaning else { return }
+        monitor.cleaning = true
+        defer { monitor.cleaning = false }
         do {
-            try FileManager.default.trashItem(at: URL(fileURLWithPath: n.path), resultingItemURL: nil)
-            nodes.removeAll { $0.id == n.id }
+            try await n.moveToTrash()
             // Parents now show a stale size; drop them so they are measured again.
             cache = cache.filter { !n.path.hasPrefix($0.key + "/") && $0.key != n.path }
-            cache[path] = nodes
+            if path == (n.path as NSString).deletingLastPathComponent {
+                nodes.removeAll { $0.id == n.id }
+                cache[path] = nodes
+            }
             monitor.refreshIfRunning()
         } catch {
             self.error = error.localizedDescription

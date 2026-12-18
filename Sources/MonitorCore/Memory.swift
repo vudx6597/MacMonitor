@@ -38,13 +38,20 @@ public func memorySample() -> SystemSample {
 public struct OpenApp: Identifiable, Hashable, Sendable {
     public let pid: Int32, name: String, bundle: String
     public let windows: Int, hidden: Bool, active: Bool
+    private let start: UInt64, executable: String
     /// MB, the app plus every process whose executable lives inside its bundle.
     public var ram = 0.0
     public var processes = 0
 
-    public init(pid: Int32, name: String, bundle: String, windows: Int, hidden: Bool, active: Bool) {
+    public init(pid: Int32, name: String, bundle: String, windows: Int, hidden: Bool, active: Bool,
+                start: UInt64 = 0, executable: String = "") {
         self.pid = pid; self.name = name; self.bundle = bundle
         self.windows = windows; self.hidden = hidden; self.active = active
+        self.start = start; self.executable = executable
+    }
+
+    func matches(start: UInt64, executable: String) -> Bool {
+        start != 0 && start == self.start && !executable.isEmpty && executable == self.executable
     }
 
     public var id: Int32 { pid }
@@ -66,25 +73,31 @@ let keepRunning: Set<String> = ["com.apple.finder", "com.apple.dock", "com.apple
     return NSWorkspace.shared.runningApplications.compactMap { a in
         guard a.activationPolicy == .regular, a.processIdentifier != me, !a.isTerminated,
               let url = a.bundleURL, !keepRunning.contains(a.bundleIdentifier ?? "") else { return nil }
-        return OpenApp(pid: a.processIdentifier, name: a.localizedName ?? url.deletingPathExtension().lastPathComponent,
-                       bundle: url.path, windows: windows[a.processIdentifier] ?? 0, hidden: a.isHidden, active: a.isActive)
+        let pid = a.processIdentifier
+        return OpenApp(pid: pid, name: a.localizedName ?? url.deletingPathExtension().lastPathComponent,
+                       bundle: url.path, windows: windows[pid] ?? 0, hidden: a.isHidden, active: a.isActive,
+                       start: birth(pid), executable: pathOf(pid))
     }
 }
 
 /// Adds up RAM per app. A process belongs to the innermost running bundle that contains it,
 /// so an app nested inside another (Simulator inside Xcode) is not counted twice.
 public func measure(_ apps: [OpenApp], _ rows: [Item]) -> [OpenApp] {
-    let bundles = apps.map(\.bundle).sorted { $0.count > $1.count }
-    var ram = [String: Double](), count = [String: Int]()
+    let bundles = Dictionary(grouping: apps, by: \.bundle)
+        .map { (prefix: $0.key + "/", apps: $0.value) }
+        .sorted { $0.prefix.count > $1.prefix.count }
+    var ram = [Int32: Double](), count = [Int32: Int]()
     for r in rows {
-        guard let b = bundles.first(where: { r.path.hasPrefix($0 + "/") }) else { continue }
-        ram[b, default: 0] += r.ram
-        count[b, default: 0] += 1
+        guard let matches = bundles.first(where: { r.path.hasPrefix($0.prefix) })?.apps else { continue }
+        // Multiple instances can share a bundle. Attribute each helper to just one instance.
+        let owner = matches.first { $0.pid == r.pid } ?? matches.first { $0.pid == r.parent } ?? matches[0]
+        ram[owner.pid, default: 0] += r.ram
+        count[owner.pid, default: 0] += 1
     }
     return apps.map { a in
         var a = a
-        a.ram = ram[a.bundle] ?? 0
-        a.processes = count[a.bundle] ?? 0
+        a.ram = ram[a.pid] ?? 0
+        a.processes = count[a.pid] ?? 0
         return a
     }.sorted { $0.ram > $1.ram }
 }
@@ -96,20 +109,32 @@ public func looseProcesses(_ rows: [Item], minimum: Double = 150) -> [Item] {
         .sorted { $0.ram > $1.ram }
 }
 
-/// Quits apps the normal way (like ⌘Q, so they can ask to save) or forcefully,
-/// then waits for them. Returns the apps that are still running.
-@MainActor public func quit(_ apps: [OpenApp], force: Bool) async -> [OpenApp] {
+public typealias QuitResult = (quit: [String], stubborn: [OpenApp], failures: [String])
+
+/// Only offer force quit for apps we verified and actually asked to quit.
+@MainActor public func quit(_ apps: [OpenApp], force: Bool) async -> QuitResult {
     var waiting = [(OpenApp, NSRunningApplication)]()
+    var result: QuitResult = ([], [], [])
     for a in apps {
-        guard let r = NSRunningApplication(processIdentifier: a.pid), r.bundleURL?.path == a.bundle else { continue }
-        _ = force ? r.forceTerminate() : r.terminate()
-        waiting.append((a, r))
+        guard a.pid > 1, a.pid != getpid(), let r = NSRunningApplication(processIdentifier: a.pid),
+              !r.isTerminated, r.activationPolicy == .regular, !keepRunning.contains(r.bundleIdentifier ?? ""),
+              r.bundleURL?.path == a.bundle, a.matches(start: birth(a.pid), executable: pathOf(a.pid)) else {
+            result.failures.append(a.name + ": " + L("Tiến trình đã thay đổi hoặc được bảo vệ."))
+            continue
+        }
+        let sent = force ? r.forceTerminate() : r.terminate()
+        if sent { waiting.append((a, r)) }
+        else { result.stubborn.append(a) }
     }
     let deadline = Date().addingTimeInterval(force ? 3 : 8)
     while Date() < deadline, waiting.contains(where: { !$0.1.isTerminated }) {
         try? await Task.sleep(for: .milliseconds(150))
     }
-    return waiting.filter { !$0.1.isTerminated }.map(\.0)
+    for (app, running) in waiting {
+        if running.isTerminated { result.quit.append(app.name) }
+        else { result.stubborn.append(app) }
+    }
+    return result
 }
 
 /// Thrown when the user closes the password dialog.
@@ -118,8 +143,59 @@ public struct Cancelled: LocalizedError {
     public var errorDescription: String? { L("Đã huỷ nhập mật khẩu.") }
 }
 
+public struct MemoryReport: Equatable, Sendable {
+    public enum Status: Sendable { case success, partial, cancelled, failed }
 
-/// Gives back memory this process has freed but malloc still keeps around.
-public func relieveOwnMemory() {
-    malloc_zone_pressure_relief(nil, 0)
+    public private(set) var quit = [String](), stopped = [String](), failures = [String]()
+    public private(set) var stubborn = [OpenApp]()
+    public private(set) var purged = false, cancelled = false
+    /// Signed, machine-wide observation, independent of the outcome of each requested action.
+    public var freeChange: Int64?
+
+    public init() {}
+
+    public var status: Status {
+        let failed = !failures.isEmpty || !stubborn.isEmpty
+        if purged || !quit.isEmpty || !stopped.isEmpty {
+            return failed || cancelled ? .partial : .success
+        }
+        return cancelled && !failed ? .cancelled : .failed
+    }
+
+    public var title: String {
+        switch status {
+        case .success: L("Xong")
+        case .partial: L("Hoàn thành một phần")
+        case .cancelled: L("Đã huỷ")
+        case .failed: L("Thất bại")
+        }
+    }
+
+    public var actions: [String] {
+        var parts = [String]()
+        if !quit.isEmpty { parts.append(String(format: L("thoát %d ứng dụng"), quit.count)) }
+        if !stopped.isEmpty { parts.append(String(format: L("dừng %d tiến trình"), stopped.count)) }
+        if purged { parts.append(L("đã xoá bộ nhớ đệm")) }
+        return parts
+    }
+
+    @MainActor public static func run(apps: [OpenApp] = [], processes: [Item] = [], force: Bool = false,
+                                      purge: Bool, quitApps: @MainActor ([OpenApp], Bool) async -> QuitResult = MonitorCore.quit,
+                                      stop: (Request) async throws -> Void = perform,
+                                      purgeCache: @MainActor () async throws -> Void) async -> MemoryReport {
+        var r = MemoryReport()
+        if !apps.isEmpty {
+            (r.quit, r.stubborn, r.failures) = await quitApps(apps, force)
+        }
+        for p in processes {
+            do { try await stop(Request(p, .stop)); r.stopped.append(p.name) }
+            catch { r.failures.append(p.name + ": " + error.localizedDescription) }
+        }
+        if purge {
+            do { try await purgeCache(); r.purged = true }
+            catch is Cancelled { r.cancelled = true }
+            catch { r.failures.append(error.localizedDescription) }
+        }
+        return r
+    }
 }

@@ -5,22 +5,24 @@ import MonitorCore
 struct OptimizePane: View {
     @Environment(Monitor.self) private var monitor
     @State private var chosen = Set(Tune.all.filter(\.recommended).map(\.id))
-    @State private var outcome = [String: String]()
-    @State private var finished = Set<String>()
+    @State private var outcome = [String: Tune.Outcome]()
+    @State private var diskSummary = ""
     @State private var running = Set<String>()
     @State private var done = false
 
     private let colors = Pane.optimize.colors
     private var busy: Bool { !running.isEmpty }
+    private var completed: String {
+        String(format: L("%d/%d xong"), outcome.values.filter { $0 == .success }.count, outcome.count)
+    }
 
     var body: some View {
         ZStack {
             if done {
-                let failed = Tune.all.filter { outcome[$0.id] != nil }
-                DoneView(ok: failed.isEmpty,
-                         title: failed.isEmpty ? L("Đã tối ưu xong") : String(format: L("%d tác vụ chưa chạy được"), failed.count),
-                         subtitle: String(format: L("%d/%d xong"), finished.count - failed.count, finished.count),
-                         errors: failed.map { $0.title + ": " + (outcome[$0.id] ?? "") }, colors: colors) { done = false }
+                let errors = Tune.all.compactMap { t in outcome[t.id]?.error.map { t.title + " · " + $0 } }
+                let title = errors.isEmpty ? L("Đã tối ưu xong") : String(format: L("%d tác vụ chưa chạy được"), errors.count)
+                DoneView(ok: errors.isEmpty, title: outcome.values.allSatisfy { $0 == .cancelled } ? L("Đã huỷ") : title,
+                         subtitle: completed + "\n" + diskSummary, errors: errors, colors: colors) { done = false }
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 grid.transition(.opacity)
@@ -32,8 +34,7 @@ struct OptimizePane: View {
     private var grid: some View {
         VStack(spacing: 0) {
             HeroHeader(symbol: "gauge.with.dots.needle.67percent", colors: colors,
-                       value: busy ? L("Đang chạy…") : finished.isEmpty ? Pane.optimize.title
-                           : String(format: L("%d/%d xong"), finished.count - outcome.count, finished.count),
+                       value: busy ? L("Đang chạy…") : outcome.isEmpty ? Pane.optimize.title : completed,
                        caption: L("Làm mới bộ nhớ đệm và dịch vụ của macOS")) {
                 Button(L("Mặc định")) { chosen = Set(Tune.all.filter(\.recommended).map(\.id)) }
                     .buttonStyle(.borderless).disabled(busy)
@@ -67,7 +68,7 @@ struct OptimizePane: View {
                 }
                 Text(t.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
             }
-            if let e = outcome[t.id] {
+            if let e = outcome[t.id]?.error {
                 Text(e).font(.caption).foregroundStyle(.orange).lineLimit(2)
             }
         }
@@ -79,10 +80,10 @@ struct OptimizePane: View {
     @ViewBuilder private func status(_ t: Tune) -> some View {
         if running.contains(t.id) {
             ProgressView().controlSize(.small)
-        } else if outcome[t.id] != nil {
+        } else if outcome[t.id]?.error != nil {
             Image(systemName: "exclamationmark.circle.fill").font(.title3).foregroundStyle(.orange)
                 .transition(.scale.combined(with: .opacity))
-        } else if finished.contains(t.id) {
+        } else if outcome[t.id] == .success {
             Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.green)
                 .transition(.scale.combined(with: .opacity))
         } else {
@@ -91,22 +92,22 @@ struct OptimizePane: View {
     }
 
     private func toggle(_ id: String) {
-        finished.remove(id)
+        guard !busy else { return }
         outcome[id] = nil
         if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
     }
 
     private func run() {
+        guard !busy, !monitor.cleaning, !chosen.isEmpty else { return }
         let tasks = Tune.all.filter { chosen.contains($0.id) }
         running = Set(tasks.map(\.id))
         monitor.cleaning = true
         outcome = [:]
-        finished = []
         Task {
-            let errors = await Tune.run(tasks)
+            let report = await Tune.run(tasks)
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
-                outcome = errors
-                finished = Set(tasks.map(\.id))
+                outcome = report.results
+                diskSummary = report.disk.diskSummary
                 running = []
             }
             done = true

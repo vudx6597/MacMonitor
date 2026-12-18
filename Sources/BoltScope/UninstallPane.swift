@@ -186,12 +186,12 @@ struct UninstallPane: View {
         let found = await Task.detached(priority: .userInitiated) { Apps.leftovers(of: a) }.value
         guard selection == a.id else { return }
         leftovers = found
-        chosen = Set(found.map(\.id))
+        chosen = Set(found.filter(\.automatic).map(\.id))
         finding = false
     }
 
     private func remove() {
-        guard let a = app else { return }
+        guard let a = app, !monitor.cleaning, !finding else { return }
         let items = leftovers.filter { chosen.contains($0.id) }
         let size = removed
         monitor.cleaning = true
