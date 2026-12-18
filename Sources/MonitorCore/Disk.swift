@@ -322,53 +322,36 @@ public enum Disk {
         }
     }
 
-    public static func scan(progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> [CleanCategory] {
-        let live = await running()
+    private static let browsers: [(String, String, String)] = [
+        ("Safari", "com.apple.Safari", "com.apple.Safari"),
+        ("Chrome", "Google/Chrome", "com.google.Chrome"),
+        ("Brave", "BraveSoftware/Brave-Browser", "com.brave.Browser"),
+        ("Edge", "com.microsoft.edgemac", "com.microsoft.edgemac"),
+        ("Arc", "company.thebrowser.Browser", "company.thebrowser.Browser"),
+        ("Vivaldi", "com.vivaldi.Vivaldi", "com.vivaldi.Vivaldi"),
+        ("Opera", "com.operasoftware.Opera", "com.operasoftware.Opera"),
+        ("Firefox", "Firefox", "org.mozilla.firefox"),
+    ]
+
+    static func appCaches(library: String, live: Set<String>, progress: @Sendable (String) -> Void = { _ in })
+        async throws -> [CleanCategory]
+    {
+        let cache = library + "Caches/", support = library + "Application Support/"
         var result = [CleanCategory]()
-        func start(_ title: String, _ detail: String, _ icon: String, _ section: CleanSection,
-                   auto: Bool = false, warning: String? = nil) -> Collector {
+        func start(_ title: String, _ detail: String, _ icon: String, _ section: CleanSection) -> Collector {
             progress(title)
             return Collector(category: CleanCategory(id: title, title: title, detail: detail, icon: icon,
-                                                     section: section, automatic: auto, warning: warning),
-                             live: live)
+                                                     section: section, automatic: true), live: live)
         }
         func finish(_ c: Collector) async throws {
             let category = await c.done()
             try Task.checkCancellation()
-            result.append(category)
+            // Only measurement can tell whether any cache survived the size cutoff.
+            if !category.targets.isEmpty || !category.errors.isEmpty { result.append(category) }
         }
-
-        let browsers: [(String, String, String)] = [
-            ("Safari", "com.apple.Safari", "com.apple.Safari"),
-            ("Chrome", "Google/Chrome", "com.google.Chrome"),
-            ("Brave", "BraveSoftware/Brave-Browser", "com.brave.Browser"),
-            ("Edge", "com.microsoft.edgemac", "com.microsoft.edgemac"),
-            ("Arc", "company.thebrowser.Browser", "company.thebrowser.Browser"),
-            ("Vivaldi", "com.vivaldi.Vivaldi", "com.vivaldi.Vivaldi"),
-            ("Opera", "com.operasoftware.Opera", "com.operasoftware.Opera"),
-            ("Firefox", "Firefox", "org.mozilla.firefox"),
-        ]
-        // Cleaned by their own category, or holding VM images and offline media.
-        let reserved = Set(browsers.map { String($0.1.split(separator: "/")[0]).lowercased() } + [
-            "com.microsoft.teams2", "us.zoom.xos", "yarn", "pip", "org.swift.swiftpm", "homebrew",
-            "colima", "lima", "com.spotify.client",
-        ])
-
-        var c = start(L("Cache người dùng"), L("Bỏ qua ứng dụng đang chạy"), "internaldrive", .system, auto: true)
-        if let names = try? fm.contentsOfDirectory(atPath: String(cache.dropLast())) {
-            for n in names where !reserved.contains(n.lowercased()) && n != ".DS_Store"
-                && !browsers.contains(where: { n.lowercased().hasPrefix($0.2.lowercased()) }) {
-                c.add(cache + n, String(cache.dropLast()), apps: [n])
-            }
-        }
-        try await finish(c)
-
-        c = start(L("Nhật ký"), L("Nhật ký và báo cáo chẩn đoán"), "doc.text", .system, auto: true)
-        for folder in ["Logs", "DiagnosticReports"] { c.contents(library + folder) }
-        try await finish(c)
 
         for (name, folder, bundle) in browsers {
-            c = start(name, L("Chỉ cache, giữ lịch sử, mật khẩu và cookie"), "globe", .browsers, auto: true)
+            var c = start(name, L("Chỉ cache, giữ lịch sử, mật khẩu và cookie"), "globe", .browsers)
             if busy([bundle], live) {
                 c.category.errors.append(L("Đang mở, hãy thoát trước khi dọn"))
             } else {
@@ -392,7 +375,7 @@ public enum Disk {
                     }
                 }
             }
-            if !c.category.targets.isEmpty || !c.category.errors.isEmpty { try await finish(c) }
+            try await finish(c)
         }
 
         for (name, bundle, paths) in [
@@ -403,11 +386,51 @@ public enum Disk {
             ("VS Code", "com.microsoft.VSCode", ["Cache", "CachedData", "CachedExtensionVSIXs"].map { support + "Code/" + $0 }),
             ("Cursor", "com.todesktop.230313mzl4w4u92", ["Cache", "CachedData", "CachedExtensionVSIXs"].map { support + "Cursor/" + $0 }),
         ] {
-            c = start(name, L("Thoát ứng dụng trước khi dọn"), "app.badge", .apps, auto: true)
+            var c = start(name, L("Thoát ứng dụng trước khi dọn"), "app.badge", .apps)
             if busy([bundle, name], live) { c.category.errors.append(L("Đang mở, hãy thoát trước khi dọn")) }
             for path in paths { c.contents(path, apps: [bundle, name]) }
-            if !c.category.targets.isEmpty || !c.category.errors.isEmpty { try await finish(c) }
+            try await finish(c)
         }
+
+        return result
+    }
+
+    public static func scan(progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> [CleanCategory] {
+        let live = await running()
+        var result = [CleanCategory]()
+        func start(_ title: String, _ detail: String, _ icon: String, _ section: CleanSection,
+                   auto: Bool = false, warning: String? = nil) -> Collector {
+            progress(title)
+            return Collector(category: CleanCategory(id: title, title: title, detail: detail, icon: icon,
+                                                     section: section, automatic: auto, warning: warning),
+                             live: live)
+        }
+        func finish(_ c: Collector) async throws {
+            let category = await c.done()
+            try Task.checkCancellation()
+            result.append(category)
+        }
+
+        // Cleaned by their own category, or holding VM images and offline media.
+        let reserved = Set(browsers.map { String($0.1.split(separator: "/")[0]).lowercased() } + [
+            "com.microsoft.teams2", "us.zoom.xos", "yarn", "pip", "org.swift.swiftpm", "homebrew",
+            "colima", "lima", "com.spotify.client",
+        ])
+
+        var c = start(L("Cache người dùng"), L("Bỏ qua ứng dụng đang chạy"), "internaldrive", .system, auto: true)
+        if let names = try? fm.contentsOfDirectory(atPath: String(cache.dropLast())) {
+            for n in names where !reserved.contains(n.lowercased()) && n != ".DS_Store"
+                && !browsers.contains(where: { n.lowercased().hasPrefix($0.2.lowercased()) }) {
+                c.add(cache + n, String(cache.dropLast()), apps: [n])
+            }
+        }
+        try await finish(c)
+
+        c = start(L("Nhật ký"), L("Nhật ký và báo cáo chẩn đoán"), "doc.text", .system, auto: true)
+        for folder in ["Logs", "DiagnosticReports"] { c.contents(library + folder) }
+        try await finish(c)
+
+        result += try await appCaches(library: library, live: live, progress: progress)
 
         c = start(L("Cache trình quản lý gói"), "npm · Yarn · Bun · pip · SwiftPM · Homebrew", "shippingbox", .developer, auto: true)
         c.add(home + "/.npm/_cacache", home + "/.npm", label: "npm")

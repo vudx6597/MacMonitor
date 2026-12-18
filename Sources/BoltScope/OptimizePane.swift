@@ -111,7 +111,7 @@ struct OptimizePane: View {
             }
             done = true
             monitor.cleaning = false
-            monitor.refresh()
+            monitor.refreshIfRunning()
         }
     }
 }

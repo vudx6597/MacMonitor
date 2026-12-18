@@ -183,7 +183,7 @@ struct AnalyzePane: View {
             // Parents now show a stale size; drop them so they are measured again.
             cache = cache.filter { !n.path.hasPrefix($0.key + "/") && $0.key != n.path }
             cache[path] = nodes
-            monitor.refresh()
+            monitor.refreshIfRunning()
         } catch {
             self.error = error.localizedDescription
         }

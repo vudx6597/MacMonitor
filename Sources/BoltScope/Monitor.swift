@@ -13,15 +13,15 @@ import MonitorCore
     var status = L("Đang lấy mẫu…")
     var selection: String?
     /// The main window is on screen: sample every 5 s, otherwise every 15 s for the menu bar.
-    var dashboardVisible = true { didSet { if dashboardVisible && !oldValue { restart() } } }
+    var dashboardVisible = false { didSet { loop.dashboardVisible = dashboardVisible } }
     /// A RAM or disk clean is running (shared by the menu bar and the cleaner window).
     var cleaning = false
     var lastClean: String?
 
-    var cpuLimit: Int { didSet { defaults.set(cpuLimit, forKey: "cpuLimit"); restart() } }
-    var ramLimit: Int { didSet { defaults.set(ramLimit, forKey: "ramLimit"); restart() } }
-    var showAll = false { didSet { selection = nil; restart() } }
-    var paused = false { didSet { restart() } }
+    var cpuLimit: Int { didSet { defaults.set(cpuLimit, forKey: "cpuLimit"); refilter() } }
+    var ramLimit: Int { didSet { defaults.set(ramLimit, forKey: "ramLimit"); refilter() } }
+    var showAll = false { didSet { selection = nil; refilter() } }
+    var paused = false { didSet { loop.paused = paused } }
     var notify: Bool { didSet { defaults.set(notify, forKey: "notify"); if notify { askPermission() } } }
     var language: Int {
         didSet {
@@ -37,7 +37,13 @@ import MonitorCore
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let sampler = Sampler()
-    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private lazy var loop = SamplingLoop(collect: { [sampler] in
+        try await Task.detached(priority: .utility) { try sampler.collect() }.value
+    }, receive: { [weak self] result in
+        self?.receive(result)
+    })
+    @ObservationIgnored private var latest: RawSample?
+    @ObservationIgnored private var scanError: String?
     @ObservationIgnored private var notified = Set<String>()
     @ObservationIgnored private var firstScan = true
 
@@ -48,15 +54,17 @@ import MonitorCore
         trusted = Set(defaults.stringArray(forKey: "trusted") ?? [])
         language = Language.current
         if notify { askPermission() }
-        restart()
+        refresh()
     }
 
-    func refresh() { restart() }
+    func refresh() { loop.refresh() }
+
+    func refreshIfRunning() { if !paused { refresh() } }
 
     func toggleTrust(_ item: Item) {
         if trusted.contains(item.trustKey) { trusted.remove(item.trustKey) } else { trusted.insert(item.trustKey) }
         defaults.set(Array(trusted).sorted(), forKey: "trusted")
-        restart()
+        refilter()
     }
 
     func isTrusted(_ item: Item) -> Bool { trusted.contains(item.trustKey) }
@@ -136,34 +144,32 @@ import MonitorCore
         return s
     }
 
-    /// Restarting cancels the sleeping loop, so pause really stops sampling.
-    private func restart() {
-        loop?.cancel()
-        guard !paused else { return }
-        let rules = Rules(cpuLimit: cpuLimit, ramLimit: ramLimit, showAll: showAll, trusted: trusted)
-        let sampler = sampler
-        loop = Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    let scan = try await Task.detached(priority: .utility) { try sampler.scan(rules) }.value
-                    if Task.isCancelled { return }
-                    self?.apply(scan)
-                } catch {
-                    self?.status = error.localizedDescription
-                }
-                try? await Task.sleep(for: .seconds(self?.dashboardVisible == true ? 5 : 15), tolerance: .seconds(1))
-            }
-        }
+    private var rules: Rules {
+        Rules(cpuLimit: cpuLimit, ramLimit: ramLimit, showAll: showAll, trusted: trusted)
     }
 
-    private func apply(_ scan: Scan) {
+    private func refilter() {
+        if let latest { items = latest.applying(rules).items }
+    }
+
+    private func receive(_ result: Result<RawSample, Error>) {
+        let raw: RawSample
+        do { raw = try result.get() }
+        catch {
+            status = error.localizedDescription
+            scanError = status
+            return
+        }
+        latest = raw
+        let scan = raw.applying(rules) // Filters may have changed during collection.
         items = scan.items
         history = scan.history
         system = scan.system
         systemHistory = scan.systemHistory
         portsAvailable = scan.portsAvailable
         scanned = true
-        if firstScan { status = intro }
+        if firstScan || status == scanError { status = intro }
+        scanError = nil
         // Notify once per process, only for origin/network warnings (CPU spikes would be noise).
         let review = items.filter { $0.severity == .review }
         if !firstScan && notify {

@@ -23,6 +23,37 @@ private func check(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<St
     #expect(check([row("/Applications/A", cpu: 60)], rules: Rules(cpuLimit: 80)).isEmpty)
 }
 
+@Test func reapplyRulesToOneSample() {
+    let cpu = row("/Applications/A", cpu: 25)
+    let server = Item(pid: 4243, parent: 1, uid: getuid(), cpu: 10, ram: 300,
+                      age: "01:00", path: "/Applications/B", start: 123)
+    var probes = 0
+    let items = inspectedItems([cpu, server], ports: [server.pid: ["TCP 8080"]], autostart: [:],
+                               signer: { _ in probes += 1; return developer }, cwd: { _ in "/" },
+                               checkAlive: false, trash: { _ in nil })
+    let system = SystemSample()
+    let point = Point(time: system.time, cpu: cpu.cpu, ram: cpu.ram, disk: cpu.disk)
+    let raw = RawSample(unfiltered: Scan(items: items, history: [cpu.id: [point]], system: system,
+                                         systemHistory: [system], portsAvailable: true))
+    for limit in 16...35 {
+        let scan = raw.applying(Rules(cpuLimit: limit))
+        #expect(scan.items.map(\.pid) == (limit <= 25 ? [cpu.pid, server.pid] : [server.pid]))
+        #expect(scan.items.last?.reasons == [.ram, .listening(["TCP 8080"])])
+        #expect(scan.history[cpu.id] == [point])
+        #expect(scan.systemHistory == [system])
+    }
+    var rules = Rules(cpuLimit: 26, ramLimit: 301, trusted: ["/Applications/B|ABCDE12345"])
+    #expect(raw.applying(rules).items.isEmpty)
+    rules.showAll = true
+    #expect(raw.applying(rules).items.map(\.trusted) == [false, true])
+    rules.cpuLimit = 10
+    rules.ramLimit = 300
+    #expect(raw.applying(rules).items.last?.reasons == [.cpu, .ram])
+    rules.trusted = []
+    #expect(raw.applying(rules).items.last?.reasons == [.cpu, .ram, .listening(["TCP 8080"])])
+    #expect(probes == 2)
+}
+
 @Test func appleAndSystemAreHidden() {
     #expect(check([row("/Applications/A", cpu: 100)], rules: Rules(showAll: true), signer: Signer(apple: true, developer: true)).isEmpty)
     #expect(check([row("/usr/libexec/thing", cpu: 100)], signer: nil).isEmpty)

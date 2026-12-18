@@ -193,7 +193,7 @@ struct ProjectsPane: View {
         Task {
             result = await Disk.clean(list)
             monitor.cleaning = false
-            monitor.refresh()
+            monitor.refreshIfRunning()
             scan(keepResult: true)
         }
     }

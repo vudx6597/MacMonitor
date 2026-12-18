@@ -76,6 +76,35 @@ private func process(_ path: String, _ ram: Double) -> Item {
     #expect(fm.fileExists(atPath: outside))
 }
 
+@Test func browserAndAppCaches() async throws {
+    let fm = FileManager.default
+    let base = "/private/tmp/" + UUID().uuidString
+    try fm.createDirectory(atPath: base, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(atPath: base) }
+    let library = base + "/Library/"
+    let chrome = library + "Caches/Google/Chrome"
+    let slack = library + "Application Support/Slack/Cache"
+    let discord = library + "Application Support/discord/Cache"
+    for folder in [chrome, slack, discord] {
+        try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: URL(fileURLWithPath: folder + "/tiny"))
+    }
+    for folder in [chrome, slack] {
+        try Data(count: 64 * 1024).write(to: URL(fileURLWithPath: folder + "/data"))
+    }
+
+    let closed = try await Disk.appCaches(library: library, live: [])
+    #expect(closed.map(\.id) == ["Chrome", "Slack"])
+    #expect(closed.flatMap(\.targets).map(\.id) == [chrome + "/data", slack + "/data"])
+    #expect(closed.allSatisfy { $0.errors.isEmpty && $0.targets.count == 1 })
+
+    let live: Set<String> = ["com.google.chrome", "slack"]
+    let open = try await Disk.appCaches(library: library, live: live)
+    #expect(open.map(\.id) == ["Chrome", "Slack"])
+    #expect(open.allSatisfy { $0.targets.isEmpty && !$0.errors.isEmpty })
+    #expect(closed.flatMap(\.targets).allSatisfy { Disk.busy($0.apps, live) })
+}
+
 @Test func projectMarkers() throws {
     let fm = FileManager.default
     let base = "/private/tmp/" + UUID().uuidString

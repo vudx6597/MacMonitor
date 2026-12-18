@@ -311,7 +311,7 @@ struct Dashboard: View {
                 monitor.status = error.localizedDescription
             }
             busy = false
-            monitor.refresh()
+            monitor.refreshIfRunning()
         }
     }
 

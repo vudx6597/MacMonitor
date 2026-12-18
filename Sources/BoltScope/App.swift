@@ -9,8 +9,7 @@ import MonitorCore
             Root()
                 .environment(monitor)
                 .id(monitor.language) // rebuild every label when the language changes
-                .onAppear { monitor.dashboardVisible = true }
-                .onDisappear { monitor.dashboardVisible = false }
+                .background(DashboardWindow(monitor: monitor))
         }
         .defaultSize(width: 1240, height: 820)
         .windowToolbarStyle(.unified)
@@ -21,6 +20,53 @@ import MonitorCore
             MenuLabel(monitor: monitor)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// Observe only the window hosting Root. The menu bar panel can also become key.
+private struct DashboardWindow: NSViewRepresentable {
+    let monitor: Monitor
+
+    func makeNSView(context: Context) -> Observer {
+        let view = Observer()
+        view.monitor = monitor
+        return view
+    }
+
+    func updateNSView(_ view: Observer, context: Context) {}
+
+    final class Observer: NSView {
+        weak var monitor: Monitor?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else {
+                monitor?.dashboardVisible = false
+                return
+            }
+            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                         NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification] {
+                center.addObserver(self, selector: #selector(changed), name: name, object: window)
+            }
+            for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+                center.addObserver(self, selector: #selector(changed), name: name, object: NSApp)
+            }
+            updateVisibility()
+        }
+
+        @objc private func changed(_ note: Notification) {
+            // willClose arrives before isVisible flips.
+            if note.name == NSWindow.willCloseNotification { monitor?.dashboardVisible = false }
+            else { updateVisibility() }
+        }
+
+        private func updateVisibility() {
+            guard let window else { return }
+            monitor?.dashboardVisible = window.isVisible && !window.isMiniaturized
+                && !NSApp.isHidden && window.occlusionState.contains(.visible)
+        }
     }
 }
 

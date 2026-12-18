@@ -15,6 +15,17 @@ public struct Scan: Sendable {
     public let portsAvailable: Bool
 }
 
+/// Includes quiet processes and their origin/network findings, before thresholds or trust.
+public struct RawSample: Sendable {
+    let unfiltered: Scan
+
+    public func applying(_ rules: Rules) -> Scan {
+        let items = unfiltered.items.compactMap { rules.match($0) }
+        return Scan(items: items, history: unfiltered.history, system: unfiltered.system,
+                    systemHistory: unfiltered.systemHistory, portsAvailable: unfiltered.portsAvailable)
+    }
+}
+
 /// Holds what must survive between scans: CPU/disk counters for rates,
 /// signature cache (checked once per process) and short history for charts.
 public final class Sampler: @unchecked Sendable {
@@ -33,6 +44,10 @@ public final class Sampler: @unchecked Sendable {
     public init() {}
 
     public func scan(_ rules: Rules) throws -> Scan {
+        try collect().applying(rules)
+    }
+
+    public func collect() throws -> RawSample {
         lock.lock(); defer { lock.unlock() }
         var rows = try snapshot()
         let now = DispatchTime.now().uptimeNanoseconds
@@ -60,7 +75,7 @@ public final class Sampler: @unchecked Sendable {
             refreshed = Date()
         }
         var eligible = Set<String>()
-        var items = flagged(rows, rules: rules, ports: ports ?? [:], autostart: launches, signer: { row in
+        var items = inspectedItems(rows, ports: ports ?? [:], autostart: launches, signer: { row in
             eligible.insert(row.id)
             if let cached = self.signers[row.id] { return cached }
             let s = codeSignature(of: row.pid)
@@ -93,6 +108,7 @@ public final class Sampler: @unchecked Sendable {
 
         let sys = system.sample()
         systemHistory = Array((systemHistory + [sys]).suffix(Self.keep))
-        return Scan(items: items, history: history, system: sys, systemHistory: systemHistory, portsAvailable: ports != nil)
+        return RawSample(unfiltered: Scan(items: items, history: history, system: sys,
+                                          systemHistory: systemHistory, portsAvailable: ports != nil))
     }
 }

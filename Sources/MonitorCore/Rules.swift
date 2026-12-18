@@ -52,6 +52,16 @@ public struct Rules: Sendable {
     public init(cpuLimit: Int = 25, ramLimit: Int = 300, showAll: Bool = false, trusted: Set<String> = []) {
         self.cpuLimit = cpuLimit; self.ramLimit = ramLimit; self.showAll = showAll; self.trusted = trusted
     }
+
+    /// Keep the original order: existing reasons, CPU, RAM, then origin and network.
+    func match(_ row: Item, after existing: Int = 0) -> Item? {
+        var i = row
+        if i.ram >= Double(ramLimit) { i.reasons.insert(.ram, at: existing) }
+        if i.cpu >= Double(cpuLimit) { i.reasons.insert(.cpu, at: existing) }
+        i.trusted = trusted.contains(i.trustKey)
+        if i.trusted { i.reasons.removeAll { !$0.isResource } }
+        return showAll || !i.reasons.isEmpty ? i : nil
+    }
 }
 
 let systemPrefixes = ["/System/", "/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/Library/Apple/"]
@@ -64,6 +74,15 @@ public func flagged(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<S
                     cwd: (Int32) -> String = workingDirectory,
                     checkAlive: Bool = true,
                     trash: (Item) -> URL? = { $0.resolveTrashTarget() }) -> [Item] {
+    inspectedItems(rows, rules: rules, ports: ports, autostart: autostart, signer: signer,
+                   cwd: cwd, checkAlive: checkAlive, trash: trash)
+}
+
+/// Without rules, collect every eligible process so a later filter needs no live probes.
+func inspectedItems(_ rows: [Item], rules: Rules? = nil, ports: [Int32: Set<String>],
+                    autostart: [String: String], signer: (Item) -> Signer?,
+                    cwd: (Int32) -> String = workingDirectory, checkAlive: Bool = true,
+                    trash: (Item) -> URL?) -> [Item] {
     rows.compactMap { row in
         var i = row
         guard i.pid > 1, i.pid != getpid(), i.path.hasPrefix("/"),
@@ -75,8 +94,6 @@ public func flagged(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<S
         i.autostart = autostart[i.path]
         let verified = sig?.developer == true
 
-        if i.cpu >= Double(rules.cpuLimit) { i.reasons.append(.cpu) }
-        if i.ram >= Double(rules.ramLimit) { i.reasons.append(.ram) }
         let dir = cwd(i.pid)
         if [i.path, dir].contains(where: { $0.contains("/.Trash/") || $0.hasSuffix("/.Trash") || $0.contains("/.Trashes/") }) {
             i.reasons.append(.trash)
@@ -89,9 +106,10 @@ public func flagged(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<S
         if !verified && i.path.contains("/Downloads/") { i.reasons.append(.unverifiedDownload) }
         if !verified, let plist = i.autostart { i.reasons.append(.unverifiedAutostart((plist as NSString).lastPathComponent)) }
 
-        i.trusted = rules.trusted.contains(i.trustKey)
-        if i.trusted { i.reasons.removeAll { !$0.isResource } }
-        guard rules.showAll || !i.reasons.isEmpty else { return nil }
+        if let rules {
+            guard let match = rules.match(i, after: row.reasons.count) else { return nil }
+            i = match
+        }
         if checkAlive { guard i.start == 0 || birth(i.pid) == i.start else { return nil } }
         i.trashURL = trash(i)
         return i

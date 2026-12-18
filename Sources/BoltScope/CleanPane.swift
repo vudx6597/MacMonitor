@@ -315,7 +315,7 @@ struct CleanPane: View {
             let r = await Disk.clean(list)
             result = r
             monitor.cleaning = false
-            monitor.refresh()
+            monitor.refreshIfRunning()
             rescan(keepResult: true)
         }
     }
