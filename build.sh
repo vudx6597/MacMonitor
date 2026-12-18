@@ -1,9 +1,13 @@
 #!/bin/bash
 # Builds MacMonitor.app (ad-hoc signed, hardened runtime) next to this script.
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")"
-swift build -c release --product MacMonitor
-bin="$(swift build -c release --show-bin-path)/MacMonitor"
+if [ "$#" -eq 0 ]; then set -- "$(uname -m)"; fi
+bins=()
+for arch in "$@"; do
+    swift build -c release --arch "$arch" --product MacMonitor
+    bins+=("$(swift build -c release --arch "$arch" --show-bin-path)/MacMonitor")
+done
 app=MacMonitor.app/Contents
 rm -rf MacMonitor.app
 mkdir -p "$app/MacOS" "$app/Resources"
@@ -24,5 +28,5 @@ PLIST
 mkdir -p .build/Monitor.iconset
 swift -module-cache-path .build/cache Tools/Icon.swift
 iconutil -c icns .build/Monitor.iconset -o "$app/Resources/Monitor.icns"
-cp "$bin" "$app/MacOS/MacMonitor"
+lipo -create "${bins[@]}" -output "$app/MacOS/MacMonitor"
 codesign --force --options runtime --sign - MacMonitor.app
