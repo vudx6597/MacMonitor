@@ -51,6 +51,10 @@ public struct Item: Identifiable, Hashable, Sendable {
     /// Where "Stop and delete" would move to the Trash; nil when not allowed.
     public var trashURL: URL?
     public var trusted = false
+    /// This process plus all its descendants, hidden ones included. Nil without descendants.
+    public var group: Totals?
+    /// Parent, grandparent… up to launchd, hidden processes included.
+    public var ancestors = [Int32]()
     /// Child processes, filled only for the tree view.
     public var children: [Item]?
 

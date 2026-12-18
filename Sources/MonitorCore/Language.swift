@@ -32,6 +32,11 @@ public enum Language {
         %@ chưa thoát sau %d giây.|%@ did not quit after %d seconds.|%@ 在 %d 秒后仍未退出。|%@ は %d 秒経っても終了しませんでした。
         %d cảnh báo|%d warnings|%d 个警告|%d 件の警告
         %d lõi · toàn máy|%d cores · whole Mac|%d 核 · 整机|%d コア · Mac 全体
+        %d tiến trình con, kể cả tiến trình đang ẩn|%d child processes, hidden ones included|%d 个子进程（含隐藏的进程）|%d 個の子プロセス（非表示を含む）
+        %d tiến trình con|%d child processes|%d 个子进程|%d 個の子プロセス
+        Cả nhóm|Whole Group|整组|グループ全体
+        Dạng cây: CPU, RAM và đĩa của dòng cha là tổng cả nhóm|Tree: a parent's CPU, RAM and disk include its whole group|树状：父进程的 CPU、内存和磁盘为整组总和|ツリー：親の CPU・RAM・ディスクはグループ全体の合計
+        Riêng tiến trình: %@ · Cả nhóm (%d tiến trình con): %@|This process: %@ · Whole group (%d child processes): %@|仅此进程：%@ · 整组（%d 个子进程）：%@|このプロセス：%@ · グループ全体（子プロセス %d 個）：%@
         %d tiến trình|%d processes|%d 个进程|%d 個のプロセス
         Buộc dừng và xoá|Force Stop and Delete|强制停止并删除|強制停止して削除
         Buộc dừng|Force Stop|强制停止|強制停止

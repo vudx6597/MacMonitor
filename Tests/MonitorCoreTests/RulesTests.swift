@@ -186,3 +186,25 @@ private func check(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<St
         #expect(Set(holes).count == 1, "placeholders differ: \(row[0])")
     }
 }
+
+@Test func groupTotalsIncludeAllDescendants() {
+    func p(_ pid: Int32, _ parent: Int32, _ cpu: Double, _ ram: Double) -> Item {
+        var i = Item(pid: pid, parent: parent, uid: 0, cpu: cpu, ram: ram, age: "", path: "/x", start: 1)
+        i.diskRead = 10; i.diskWrite = 5
+        return i
+    }
+    // 10 → 11 → 12, 10 → 13; 20 alone; 30 ↔ 31 is a broken cycle.
+    let t = groupTotals([p(10, 1, 5, 100), p(11, 10, 2, 50), p(12, 11, 1, 25), p(13, 10, 3, 10),
+                         p(20, 1, 7, 70), p(30, 31, 1, 1), p(31, 30, 1, 1)])
+    #expect(t[10] == Totals(cpu: 11, ram: 185, diskRead: 40, diskWrite: 20, count: 3))
+    #expect(t[11] == Totals(cpu: 3, ram: 75, diskRead: 20, diskWrite: 10, count: 1))
+    #expect(t[20]?.count == 0)
+    #expect(t[30] != nil && t[31] != nil)
+}
+
+@Test func ancestorChain() {
+    let parents: [Int32: Int32] = [50: 40, 40: 30, 30: 1, 1: 0, 7: 8, 8: 7]
+    #expect(ancestors(of: 50, parents: parents) == [40, 30, 1])
+    #expect(ancestors(of: 7, parents: parents) == [8]) // cycle stops
+    #expect(ancestors(of: 99, parents: parents).isEmpty)
+}

@@ -11,12 +11,18 @@ struct Dashboard: View {
     @State private var request: Request?
     @State private var busy = false
 
+    private var treeMode: Bool { asTree && query.isEmpty }
+
     private var visible: [Item] {
         let list = monitor.items.filter {
             query.isEmpty || $0.path.localizedCaseInsensitiveContains(query) || String($0.pid).contains(query)
-        }.sorted(using: sort)
-        return asTree && query.isEmpty ? tree(list) : list
+        }
+        // In the tree a parent shows (and sorts by) the sum of its whole group.
+        return treeMode ? tree(list.map(\.summed).sorted(using: sort)) : list.sorted(using: sort)
     }
+
+    /// Own values by id, for tooltips when a row shows group totals.
+    private var own: [String: Item] { Dictionary(monitor.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
 
     private var selected: Item? { monitor.items.first { $0.id == monitor.selection } }
 
@@ -105,6 +111,7 @@ struct Dashboard: View {
 
     private var table: some View {
         @Bindable var monitor = monitor
+        let own = own
         return Table(visible, children: \.children, selection: $monitor.selection, sortOrder: $sort) {
             TableColumn(L("Tiến trình"), value: \.name) { i in
                 HStack(spacing: 8) {
@@ -113,19 +120,32 @@ struct Dashboard: View {
                         .help(i.severity.text)
                     Image(nsImage: Icons.image(for: i.path)).resizable().frame(width: 18, height: 18)
                     Text(i.name).fontWeight(i.severity == .normal ? .regular : .medium).lineLimit(1).truncationMode(.middle)
+                    if treeMode, let g = i.group {
+                        Text("+\(g.count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.quaternary.opacity(0.6), in: Capsule())
+                            .help(String(format: L("%d tiến trình con, kể cả tiến trình đang ẩn"), g.count))
+                    }
                     if i.trusted { Image(systemName: "checkmark.seal.fill").font(.caption).foregroundStyle(.green).help(L("Đã tin cậy")) }
                     if !i.controllable { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.tertiary).help(L("Chỉ xem")) }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityHint(i.severity.text)
             }.width(min: 200, ideal: 260)
-            TableColumn("CPU", value: \.cpu) { metric(String(format: "%.1f", $0.cpu), .cpu, $0) }.width(60)
-            TableColumn("RAM", value: \.ram) { metric(String(format: "%.0f MB", $0.ram), .ram, $0) }.width(76)
+            TableColumn("CPU", value: \.cpu) { i in
+                metric(String(format: "%.1f", i.cpu), .cpu, i)
+                    .help(split(i, own[i.id]) { String(format: "%.1f%%", $0.cpu) })
+            }.width(64)
+            TableColumn("RAM", value: \.ram) { i in
+                metric(String(format: "%.0f MB", i.ram), .ram, i)
+                    .help(split(i, own[i.id]) { String(format: "%.0f MB", $0.ram) })
+            }.width(80)
             TableColumn(L("Đĩa"), value: \.disk) { i in
                 Text(i.disk >= 1024 ? rate(i.disk) : "—").monospacedDigit()
                     .foregroundStyle(i.disk >= 1024 ? .primary : .tertiary)
-                    .help("↓ \(rate(i.diskRead))  ↑ \(rate(i.diskWrite))")
-            }.width(76)
+                    .fontWeight(treeMode && i.group != nil ? .medium : .regular)
+                    .help(split(i, own[i.id]) { "↓ \(rate($0.diskRead))  ↑ \(rate($0.diskWrite))" })
+            }.width(80)
             TableColumn("PID", value: \.pid) { Text(String($0.pid)).monospacedDigit().foregroundStyle(.secondary) }.width(56)
             TableColumn(L("Cổng"), value: \.portCount) { i in
                 Text(i.ports.isEmpty ? "—" : i.ports.joined(separator: ", ")).lineLimit(1)
@@ -156,6 +176,10 @@ struct Dashboard: View {
         HStack(spacing: 8) {
             Circle().fill(monitor.paused ? Color.orange : .green).frame(width: 6, height: 6)
             Text(monitor.paused ? L("Đã tạm dừng") : L("Cập nhật mỗi 5 giây"))
+            if treeMode {
+                Text("·")
+                Text(L("Dạng cây: CPU, RAM và đĩa của dòng cha là tổng cả nhóm"))
+            }
             if !monitor.portsAvailable {
                 Label(L("Không đọc được cổng mạng lần này"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
@@ -166,26 +190,37 @@ struct Dashboard: View {
         .padding(.horizontal, 20).padding(.vertical, 8)
     }
 
+    /// Tooltip text: own value, plus the group total when the row shows one.
+    private func split(_ row: Item, _ own: Item?, _ value: (Item) -> String) -> String {
+        guard treeMode, row.group != nil, let own, let g = row.group else { return value(row) }
+        return String(format: L("Riêng tiến trình: %@ · Cả nhóm (%d tiến trình con): %@"), value(own), g.count, value(row))
+    }
+
     private func metric(_ text: String, _ kind: Reason, _ item: Item) -> some View {
         let high = item.reasons.contains(kind)
         let tint = item.severity == .both ? Color.red : (kind == .cpu ? Severity.cpu.tint : Severity.ram.tint)
         return Text(text).monospacedDigit()
-            .fontWeight(high ? .semibold : .regular)
+            .fontWeight(high ? .semibold : treeMode && item.group != nil ? .medium : .regular)
             .foregroundStyle(high ? tint : .primary)
     }
 
-    /// Nests each process under its parent when the parent is also listed.
+    /// Nests each process under its nearest listed ancestor, skipping hidden ones
+    /// (e.g. a system shell between an editor and a tool), matching the group totals.
     private func tree(_ list: [Item]) -> [Item] {
         let listed = Set(list.map(\.pid))
+        var owner = [Int32: Int32]()
+        for i in list {
+            owner[i.pid] = (i.ancestors.isEmpty ? [i.parent] : i.ancestors).first { listed.contains($0) && $0 != i.pid }
+        }
         var kids = [Int32: [Item]]()
-        for i in list where i.parent != i.pid && listed.contains(i.parent) { kids[i.parent, default: []].append(i) }
+        for i in list { if let o = owner[i.pid] { kids[o, default: []].append(i) } }
         func node(_ i: Item, _ seen: Set<Int32>) -> Item {
             var n = i
             let children = (kids[i.pid] ?? []).filter { !seen.contains($0.pid) }.map { node($0, seen.union([i.pid])) }
             n.children = children.isEmpty ? nil : children
             return n
         }
-        return list.filter { $0.parent == $0.pid || !listed.contains($0.parent) }.map { node($0, []) }
+        return list.filter { owner[$0.pid] == nil }.map { node($0, []) }
     }
 
     private func message(_ r: Request) -> String {
@@ -234,6 +269,13 @@ struct Dashboard: View {
 }
 
 extension Item {
+    /// Copy whose CPU, RAM and disk are the group totals (unchanged without descendants).
+    var summed: Item {
+        guard let g = group else { return self }
+        var i = self
+        i.cpu = g.cpu; i.ram = g.ram; i.diskRead = g.diskRead; i.diskWrite = g.diskWrite
+        return i
+    }
     var portCount: Int { ports.count }
     var reasonCount: Int { reasons.count }
 }

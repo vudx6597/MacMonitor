@@ -21,6 +21,21 @@ struct Detail: View {
                         metric(L("Đĩa"), "↓ \(rate(item.diskRead))  ↑ \(rate(item.diskWrite))", history.map(\.disk), .blue)
                     }
                     .padding(14).glassCard(16)
+                    if let g = item.group {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(L("Cả nhóm")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                Spacer()
+                                Text(String(format: L("%d tiến trình con"), g.count)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            HStack(spacing: 0) {
+                                total("CPU", String(format: "%.1f%%", g.cpu))
+                                total("RAM", String(format: "%.0f MB", g.ram))
+                                total(L("Đĩa"), rate(g.disk))
+                            }
+                        }
+                        .padding(14).glassCard(16)
+                    }
                     VStack(alignment: .leading, spacing: 14) {
                         field(L("Chữ ký"), item.signer?.summary ?? L("Không đọc được chữ ký"), detail: item.signer?.identifier)
                         if !item.ports.isEmpty { field(L("Cổng mạng"), item.ports.joined(separator: ", ")) }
@@ -98,6 +113,14 @@ struct Detail: View {
         }
         .padding(18)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    private func total(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.tertiary)
+            Text(value).font(.system(.callout, design: .rounded).weight(.semibold)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func metric(_ title: String, _ value: String, _ values: [Double], _ tint: Color) -> some View {

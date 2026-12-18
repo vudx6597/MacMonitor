@@ -47,13 +47,20 @@ public final class Sampler: @unchecked Sendable {
         }
         counters = next
 
+        let totals = groupTotals(rows)
         let ports = listeners()
-        let items = flagged(rows, rules: rules, ports: ports ?? [:], autostart: autostartEntries(), signer: { row in
+        var items = flagged(rows, rules: rules, ports: ports ?? [:], autostart: autostartEntries(), signer: { row in
             if let cached = self.signers[row.id] { return cached }
             let s = codeSignature(of: row.pid)
             self.signers.updateValue(s, forKey: row.id)
             return s
         })
+
+        let parents = Dictionary(rows.map { ($0.pid, $0.parent) }, uniquingKeysWith: { a, _ in a })
+        for k in items.indices {
+            if let t = totals[items[k].pid], t.count > 0 { items[k].group = t }
+            items[k].ancestors = ancestors(of: items[k].pid, parents: parents)
+        }
 
         let live = Set(rows.map(\.id))
         signers = signers.filter { live.contains($0.key) }
