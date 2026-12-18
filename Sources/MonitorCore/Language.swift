@@ -141,7 +141,7 @@ public enum Language {
         Ký ad-hoc hoặc chữ ký không hợp lệ|Ad-hoc or invalid signature|临时签名或签名无效|アドホック署名または無効な署名
         Lý do|Reasons|原因|理由
         Mọi thứ ổn|All Clear|一切正常|問題なし
-        Mở MacMonitor|Open MacMonitor|打开 MacMonitor|MacMonitor を開く
+        Mở BoltScope|Open BoltScope|打开 BoltScope|BoltScope を開く
         Mở cổng mạng ngoài localhost:|Open to the network on|对外开放端口|外部に公開中のポート：
         Ngoài Apple|Non-Apple|非 Apple|Apple 以外
         Ngôn ngữ|Language|语言|言語

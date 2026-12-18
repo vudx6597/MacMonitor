@@ -1,11 +1,11 @@
 import SwiftUI
 import MonitorCore
 
-@main struct MacMonitorApp: App {
+@main struct BoltScopeApp: App {
     @State private var monitor = Monitor()
 
     var body: some Scene {
-        Window("MacMonitor", id: "monitor") {
+        Window("BoltScope", id: "monitor") {
             Root()
                 .environment(monitor)
                 .id(monitor.language) // rebuild every label when the language changes
@@ -87,7 +87,7 @@ struct MenuPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassCard(14)
             HStack {
-                Button { open(Destination.monitor) } label: { Label(L("Mở MacMonitor"), systemImage: "macwindow") }
+                Button { open(Destination.monitor) } label: { Label(L("Mở BoltScope"), systemImage: "macwindow") }
                     .buttonStyle(.borderless).keyboardShortcut("o")
                 Spacer()
                 Button { NSApp.terminate(nil) } label: { Label(L("Thoát"), systemImage: "power") }
@@ -106,7 +106,7 @@ struct MenuPanel: View {
         HStack(spacing: 10) {
             Orb(symbol: "waveform.path.ecg", colors: [Color(red: 0.2, green: 0.8, blue: 0.75), Color(red: 0.25, green: 0.45, blue: 1.0)], size: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text("MacMonitor").font(.headline)
+                Text("BoltScope").font(.headline)
                 HStack(spacing: 4) {
                     Circle().fill(monitor.paused ? Color.orange : .green).frame(width: 6, height: 6)
                     Text(monitor.paused ? L("Đã tạm dừng") : L("Đang theo dõi")).font(.caption).foregroundStyle(.secondary)

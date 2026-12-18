@@ -168,7 +168,7 @@ private func check(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<St
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let literal = try NSRegularExpression(pattern: #"L\("((?:[^"\\]|\\.)*)"\)"#)
     var count = 0
-    for dir in ["Sources/MonitorCore", "Sources/MacMonitor"] {
+    for dir in ["Sources/MonitorCore", "Sources/BoltScope"] {
         let folder = root.appendingPathComponent(dir)
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasSuffix(".swift") && name != "Language.swift" {
             let text = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)

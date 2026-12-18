@@ -1,4 +1,5 @@
 .build/
+BoltScope.app/
 MacMonitor.app/
 *.o
 .swiftpm/

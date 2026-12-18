@@ -53,7 +53,7 @@ struct Dashboard: View {
         }
         .animation(.snappy(duration: 0.28), value: selected == nil)
         .frame(minWidth: 560, minHeight: 420)
-        .navigationTitle("MacMonitor")
+        .navigationTitle("BoltScope")
         .navigationSubtitle(subtitle)
         .toolbar { toolbar }
         .searchable(text: $query, placement: .toolbar, prompt: L("Tên, PID hoặc đường dẫn"))
@@ -320,7 +320,7 @@ struct Dashboard: View {
     private func save(_ format: Format) {
         let panel = NSSavePanel()
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "-")
-        panel.nameFieldStringValue = "MacMonitor-\(stamp).\(format == .csv ? "csv" : "json")"
+        panel.nameFieldStringValue = "BoltScope-\(stamp).\(format == .csv ? "csv" : "json")"
         panel.allowedContentTypes = [format == .csv ? .commaSeparatedText : .json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {

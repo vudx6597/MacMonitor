@@ -189,7 +189,7 @@ import MonitorCore
     private func post(_ i: Item) {
         guard canNotify else { return }
         let content = UNMutableNotificationContent()
-        content.title = "MacMonitor: \(i.name)"
+        content.title = "BoltScope: \(i.name)"
         content.body = i.reasons.map(\.text).joined(separator: "\n")
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: i.id, content: content, trigger: nil))
     }

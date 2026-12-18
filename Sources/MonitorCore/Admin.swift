@@ -37,6 +37,7 @@ func runAsAdministrator(_ command: String) async throws {
 /// Optional sudo rule that lets this user run exactly /usr/sbin/purge without a password,
 /// so cleaning memory from the menu bar does not ask every time. Nothing else is allowed.
 public enum QuickPurge {
+    // BoltScope must still detect and revoke rules installed under the original app name.
     static let file = "/etc/sudoers.d/macmonitor-purge"
 
     public static var enabled: Bool { FileManager.default.fileExists(atPath: file) }

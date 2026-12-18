@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "MacMonitor",
+    name: "BoltScope",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "MacMonitor", targets: ["MacMonitor"])],
+    products: [.executable(name: "BoltScope", targets: ["BoltScope"])],
     targets: [
         .target(name: "Probe"),
         .target(name: "MonitorCore", dependencies: ["Probe"]),
-        .executableTarget(name: "MacMonitor", dependencies: ["MonitorCore"]),
+        .executableTarget(name: "BoltScope", dependencies: ["MonitorCore"]),
         .executableTarget(name: "MonitorCheck", dependencies: ["MonitorCore", "Probe"]),
         .testTarget(name: "MonitorCoreTests", dependencies: ["MonitorCore"]),
     ],

@@ -1,7 +1,7 @@
 import AppKit
 import MonitorCore
 
-/// `MacMonitor --snapshot [folder]` renders both tabs and every cleanup pane into
+/// `BoltScope --snapshot [folder]` renders both tabs and every cleanup pane into
 /// .build/<tab>-<lang>[-dark].png, then quits. Used to check layout without
 /// Screen Recording permission (same approach as TrackFlow's settings check).
 /// Only reading panes are opened; nothing is scanned for deletion or removed.
