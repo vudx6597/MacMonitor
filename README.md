@@ -6,6 +6,13 @@ Track CPU, memory and disk activity from the menu bar. Open the dashboard to fin
 
 **[Download MacMonitor 2.0](https://github.com/vudx6597/MacMonitor/releases/latest)** · macOS 14+ · Apple silicon & Intel · Liquid Glass (macOS 26+)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/en-dark.png">
+  <img src="docs/en.png" width="100%" alt="MacMonitor dashboard with sample processes">
+</picture>
+
+*MacMonitor dashboard with sample processes*
+
 ## Install and use
 
 1. Open the DMG or extract the ZIP, then drag MacMonitor.app into Applications. The app is ad-hoc signed and has not been notarized. If macOS blocks it, build from source below.

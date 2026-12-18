@@ -6,6 +6,13 @@
 
 **[MacMonitor 2.0 をダウンロード](https://github.com/vudx6597/MacMonitor/releases/latest)** · macOS 14+ · Apple silicon & Intel · Liquid Glass (macOS 26+)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="ja-dark.png">
+  <img src="ja.png" width="100%" alt="サンプルプロセスを表示した MacMonitor">
+</picture>
+
+*サンプルプロセスを表示した MacMonitor*
+
 ## インストールと使い方
 
 1. DMG を開くか ZIP を展開し、MacMonitor.app をアプリケーションフォルダに移動します。アプリはアドホック署名済みで、Apple の公証は受けていません。起動がブロックされた場合は以下の手順でビルドできます。
