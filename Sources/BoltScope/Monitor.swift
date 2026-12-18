@@ -4,7 +4,17 @@ import MonitorCore
 
 /// Shared state for the window and the menu bar: runs the scan loop every 5 or 15 seconds.
 @MainActor @Observable final class Monitor {
-    var items = [Item]()
+    private(set) var revision = 0
+    private(set) var topRAM = 1.0
+    private(set) var orderedWarnings = [Item]()
+    var items = [Item]() {
+        didSet {
+            revision += 1
+            topRAM = max(1, items.lazy.map(\.ram).max() ?? 1)
+            warnings = items.filter { !$0.reasons.isEmpty }
+            orderedWarnings = warnings.sorted { ($0.severity == .review ? 0 : 1, -$0.cpu) < ($1.severity == .review ? 0 : 1, -$1.cpu) }
+        }
+    }
     var history = [String: [Point]]()
     var system: SystemSample?
     var systemHistory = [SystemSample]()
@@ -33,7 +43,7 @@ import MonitorCore
     private(set) var trusted: Set<String>
 
     /// Items that currently carry a warning (trusted ones keep CPU/RAM warnings only).
-    var warnings: [Item] { items.filter { !$0.reasons.isEmpty } }
+    private(set) var warnings = [Item]()
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let sampler = Sampler()

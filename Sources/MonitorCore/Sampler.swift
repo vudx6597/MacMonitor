@@ -110,7 +110,7 @@ public final class Sampler: @unchecked Sendable {
         }
 
         let totals = groupTotals(rows)
-        let ports = listeners()
+        let ports = listeners(rows)
         let modified = launchDirectories.map { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
         if dates != modified || Date().timeIntervalSince(refreshed) >= 60 {
             launches = autostartEntries()

@@ -278,3 +278,101 @@ int treeMeasure(const char *path, int (*stop)(void), TreeSize *size) {
     int result = measureAt(at, path, s.st_dev, 0, 1, stop, size);
     return errno == ECANCELED ? -1 : result;
 }
+
+#include <netinet/in.h>
+
+ProcessRow *processRows(int *count) {
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    for (int attempt = 0; attempt < 4; attempt++) {
+        size_t size = 0;
+        if (sysctl(mib, 4, NULL, &size, NULL, 0)) return NULL;
+        size += 32 * sizeof(struct kinfo_proc);
+        struct kinfo_proc *list = malloc(size);
+        if (!list) return NULL;
+        if (sysctl(mib, 4, list, &size, NULL, 0)) {
+            int retry = errno == ENOMEM;
+            free(list);
+            if (retry) continue;
+            return NULL;
+        }
+        *count = size / sizeof *list;
+        ProcessRow *rows = calloc(*count, sizeof *rows);
+        if (!rows) { free(list); return NULL; }
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        uid_t me = getuid();
+        for (int i = 0; i < *count; i++) {
+            ProcessRow *r = rows + i;
+            r->pid = list[i].kp_proc.p_pid;
+            r->parent = list[i].kp_eproc.e_ppid;
+            r->uid = list[i].kp_eproc.e_ucred.cr_uid;
+            struct timeval t = list[i].kp_proc.p_starttime;
+            r->start = t.tv_sec * 1000000ULL + t.tv_usec;
+            struct proc_taskinfo task;
+            if (r->uid == me && proc_pidinfo(r->pid, PROC_PIDTASKINFO, 0, &task, sizeof task) == sizeof task) {
+                r->resident = task.pti_resident_size;
+                r->seconds = (double)(task.pti_total_user + task.pti_total_system) * tb.numer / tb.denom / 1e9;
+            }
+        }
+        free(list);
+        return rows;
+    }
+    return NULL;
+}
+
+static int listener(int pid, struct socket_info *s, SocketRow *row) {
+    struct in_sockinfo *in;
+    if (s->soi_kind == SOCKINFO_TCP && s->soi_proto.pri_tcp.tcpsi_state == TSI_S_LISTEN)
+        in = &s->soi_proto.pri_tcp.tcpsi_ini;
+    else if (s->soi_kind == SOCKINFO_IN && s->soi_protocol == IPPROTO_UDP) {
+        in = &s->soi_proto.pri_in;
+        if (in->insi_fport || !IN6_IS_ADDR_UNSPECIFIED(&in->insi_faddr.ina_6)) return 0;
+    } else return 0;
+    if (!in->insi_lport || !(in->insi_vflag & (INI_IPV4 | INI_IPV6))) return 0;
+    struct in6_addr *a = &in->insi_laddr.ina_6;
+    int local = (in->insi_vflag & INI_IPV6) && IN6_IS_ADDR_LOOPBACK(a);
+    if ((in->insi_vflag & INI_IPV4) || IN6_IS_ADDR_V4MAPPED(a))
+        local |= a->s6_addr[12] == 127;
+    *row = (SocketRow){pid, ntohs(in->insi_lport), s->soi_protocol, local};
+    return 1;
+}
+
+SocketRow *socketRows(const int *pids, int length, int *count) {
+    int capacity = 32, bytes = 0, readable = 0;
+    SocketRow *rows = malloc(capacity * sizeof *rows);
+    struct proc_fdinfo *fds = NULL;
+    *count = 0;
+    if (!rows) return NULL;
+    for (int i = 0; i < length; i++) {
+        int pid = pids[i], n = 0;
+        do {
+            if (!bytes || n == bytes) {
+                bytes = bytes ? bytes * 2 : 128 * sizeof *fds;
+                void *buf = realloc(fds, bytes);
+                if (!buf) goto failed;
+                fds = buf;
+            }
+            n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, bytes);
+        } while (n == bytes);
+        if (n > 0) readable = 1;
+        for (int j = 0; j < n / (int)sizeof *fds; j++) {
+            if (fds[j].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+            struct socket_fdinfo info;
+            if (proc_pidfdinfo(pid, fds[j].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof info) != sizeof info) continue;
+            SocketRow row;
+            if (!listener(pid, &info.psi, &row)) continue;
+            if (*count == capacity) {
+                capacity *= 2;
+                void *buf = realloc(rows, capacity * sizeof *rows);
+                if (!buf) goto failed;
+                rows = buf;
+            }
+            rows[(*count)++] = row;
+        }
+    }
+    if (readable) { free(fds); return rows; }
+failed:
+    free(fds);
+    free(rows);
+    return NULL;
+}

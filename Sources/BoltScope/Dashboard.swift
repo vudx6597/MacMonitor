@@ -12,12 +12,32 @@ struct Dashboard: View {
 
     private var treeMode: Bool { asTree && query.isEmpty }
 
+    private final class TableCache {
+        var key: TableKey?
+        var rows = [Item]()
+        var own = [String: Item]()
+    }
+
+    private struct TableKey: Equatable {
+        let revision: Int
+        let query: String
+        let tree: Bool
+        let sort: [KeyPathComparator<Item>]
+    }
+
+    @State private var cached = TableCache()
+
     private var visible: [Item] {
+        let key = TableKey(revision: monitor.revision, query: query, tree: treeMode, sort: sort)
+        if cached.key == key { return cached.rows }
+        if cached.key?.revision != key.revision { cached.own = own }
+        cached.key = key
         let list = monitor.items.filter {
             query.isEmpty || $0.path.localizedCaseInsensitiveContains(query) || String($0.pid).contains(query)
         }
         // In the tree a parent shows (and sorts by) the sum of its whole group.
-        return treeMode ? tree(list.map(\.summed).sorted(using: sort)) : list.sorted(using: sort)
+        cached.rows = treeMode ? tree(list.map(\.summed).sorted(using: sort)) : list.sorted(using: sort)
+        return cached.rows
     }
 
     /// Own values by id, for tooltips when a row shows group totals.
@@ -99,7 +119,7 @@ struct Dashboard: View {
 
     /// Flagged processes as flat chips, most serious first; a click opens the details.
     private var strip: some View {
-        let list = monitor.warnings.sorted { ($0.severity == .review ? 0 : 1, -$0.cpu) < ($1.severity == .review ? 0 : 1, -$1.cpu) }
+        let list = monitor.orderedWarnings
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(list.prefix(16)) { i in
@@ -166,7 +186,7 @@ struct Dashboard: View {
 
     private var table: some View {
         @Bindable var monitor = monitor
-        let own = own
+        let visible = visible, own = cached.own, topRAM = monitor.topRAM
         return Table(visible, children: \.children, selection: $monitor.selection, sortOrder: $sort) {
             TableColumn(L("Tiến trình"), value: \.name) { i in
                 HStack(spacing: 8) {
@@ -248,7 +268,6 @@ struct Dashboard: View {
         return String(format: L("Riêng tiến trình: %@ · Cả nhóm (%d tiến trình con): %@"), value(own), g.count, value(row))
     }
 
-    private var topRAM: Double { max(1, monitor.items.map(\.ram).max() ?? 1) }
 
     /// Value with a thin bar underneath showing its share.
     private func metric(_ text: String, _ kind: Reason, _ item: Item, share: Double) -> some View {

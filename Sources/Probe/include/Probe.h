@@ -30,3 +30,14 @@ int treeWalk(const char *parent, const char *name, uint64_t inode, int32_t devic
 /// Best-effort size of a file or folder for the disk explorer: unreadable folders, other volumes
 /// and special files are skipped. Never follows links. Returns -1 only when stopped or missing.
 int treeMeasure(const char *path, int (*stop)(void), TreeSize *size);
+
+typedef struct {
+    int pid, parent;
+    uint32_t uid;
+    uint64_t start, resident;
+    double seconds;
+} ProcessRow;
+typedef struct { int pid; uint16_t port; uint8_t proto, isLocal; } SocketRow;
+// Caller frees both arrays. NULL indicates failure.
+ProcessRow *processRows(int *count);
+SocketRow *socketRows(const int *pids, int length, int *count);

@@ -1,4 +1,5 @@
 import Foundation
+import Probe
 
 public func isLocalHost(_ host: String) -> Bool {
     let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
@@ -30,7 +31,7 @@ public func parseListeners(_ text: String) -> [Int32: Set<String>] {
 }
 
 /// Nil when lsof could not run; lsof exits with 1 when it simply finds nothing.
-public func listeners() -> [Int32: Set<String>]? {
+package func lsofListeners() -> [Int32: Set<String>]? {
     guard let (status, output) = try? run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP", "-FpPn"]),
           status == 0 || (status == 1 && output.isEmpty) else { return nil }
     return parseListeners(output)
@@ -41,4 +42,32 @@ func portOrder(_ a: String, _ b: String) -> Bool {
     let x = a.split(separator: " "), y = b.split(separator: " ")
     if x.first != y.first { return a < b }
     return (Int(x.last ?? "") ?? 0) < (Int(y.last ?? "") ?? 0)
+}
+
+func filteredListeners(_ rows: some Sequence<SocketRow>) -> [Int32: Set<String>] {
+    var result = [Int32: Set<String>]()
+    for row in rows where row.isLocal == 0 {
+        let udp = row.proto == IPPROTO_UDP
+        if udp && (row.port == 5353 || row.port >= 49152) { continue }
+        result[row.pid, default: []].insert((udp ? "UDP " : "TCP ") + String(row.port))
+    }
+    return result
+}
+
+public func listeners() -> [Int32: Set<String>]? {
+    guard let rows = try? ProcessSamples.shared.rows() else { return lsofListeners() }
+    return listeners(rows)
+}
+
+package func listeners(_ rows: [Item]) -> [Int32: Set<String>]? {
+    nativeListeners(rows) ?? lsofListeners()
+}
+
+package func nativeListeners(_ rows: [Item]) -> [Int32: Set<String>]? {
+    let pids = rows.lazy.filter(\.mine).map(\.pid)
+    let ids = Array(pids)
+    var count: Int32 = 0
+    guard let buffer = socketRows(ids, Int32(ids.count), &count) else { return nil }
+    defer { free(buffer) }
+    return filteredListeners(UnsafeBufferPointer(start: buffer, count: Int(count)))
 }

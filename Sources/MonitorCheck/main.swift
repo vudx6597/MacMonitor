@@ -6,6 +6,30 @@ import Probe
 
 func fail(_ s: String) -> Never { print("FAIL:", s); exit(1) }
 
+guard let native = nativeSnapshot() else { fail("sysctl process list unavailable") }
+let sockets = nativeListeners(native), reference = lsofListeners()
+print("libproc", sockets as Any, "lsof", reference as Any)
+if let sockets, let reference {
+    for pid in Set(sockets.keys).union(reference.keys).sorted() where sockets[pid] != reference[pid] {
+        print("listener difference", pid, sockets[pid] ?? [], reference[pid] ?? [])
+    }
+}
+guard let baseline = try? psSnapshot() else { fail("/bin/ps unavailable") }
+let current = Dictionary(uniqueKeysWithValues: native.map { ($0.pid, $0) })
+let previous = Dictionary(uniqueKeysWithValues: baseline.map { ($0.pid, $0) })
+print("snapshot only", Set(current.keys).subtracting(previous.keys).count,
+      "ps only", Set(previous.keys).subtracting(current.keys).count)
+var mismatches = 0
+for row in native {
+    guard let old = previous[row.pid], row.mine || old.mine else { continue }
+    if row.parent != old.parent || row.uid != old.uid || row.path != old.path {
+        mismatches += 1
+        print("mismatch", row.pid, row.parent, old.parent, row.uid, old.uid, row.path, old.path)
+    }
+}
+print("own mismatches", mismatches)
+if CommandLine.arguments.contains("--compare") { exit(0) }
+
 let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("monitor-test-" + UUID().uuidString)
 try FileManager.default.copyItem(at: URL(fileURLWithPath: ".build/fixture"), to: url)
 defer { try? FileManager.default.removeItem(at: url) }

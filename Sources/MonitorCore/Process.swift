@@ -34,7 +34,7 @@ func run(_ tool: String, _ arguments: [String]) throws -> (status: Int32, output
 
 public struct Item: Identifiable, Hashable, Sendable {
     public let pid: Int32, parent: Int32, uid: UInt32
-    /// CPU in percent of one core. Measured between two scans when possible, else `ps` average.
+    /// CPU in percent of one core. Measured between two scans when possible, else lifetime or ps average.
     public var cpu: Double
     /// Resident memory in MB.
     public var ram: Double
@@ -120,9 +120,14 @@ public func parseProcessLine(_ line: some StringProtocol) -> Item? {
     return Item(pid: pid, parent: parent, uid: uid, cpu: cpu, ram: kb / 1024, age: String(a[5]), path: comm, start: 0)
 }
 
-public func snapshot() throws -> [Item] {
+private func psOutput() throws -> String {
     let (status, output) = try run("/bin/ps", ["-axww", "-o", "pid=,ppid=,uid=,pcpu=,rss=,etime=,comm="])
     guard status == 0 else { throw Failure(L("Không đọc được danh sách tiến trình.")) }
+    return output
+}
+
+package func psSnapshot() throws -> [Item] {
+    let output = try psOutput()
     let me = getuid()
     return output.split(separator: "\n").compactMap { line in
         guard var i = parseProcessLine(line) else { return nil }
@@ -136,7 +141,7 @@ public func snapshot() throws -> [Item] {
     }
 }
 
-/// Shared only by readers. Keep the complete ps rows, including quiet and Apple helpers.
+/// Shared only by readers. Keep the complete process rows, including quiet and Apple helpers.
 /// A scheduled scan refreshes them unless another reader just finished the same work.
 /// Destructive operations always call snapshot() directly.
 package final class ProcessSamples: @unchecked Sendable {
@@ -162,4 +167,79 @@ package final class ProcessSamples: @unchecked Sendable {
         latest = (now(), rows)
         return rows
     }
+}
+
+func elapsedTime(_ seconds: Int) -> String {
+    let minutes = seconds / 60, hours = minutes / 60
+    func pair(_ n: Int) -> String { n < 10 ? "0" + String(n) : String(n) }
+    let tail = pair(minutes % 60) + ":" + pair(seconds % 60)
+    guard hours > 0 else { return tail }
+    return (hours >= 24 ? "\(hours / 24)-" : "") + pair(hours % 24) + ":" + tail
+}
+
+final class OtherUsage: @unchecked Sendable {
+    private struct Key: Hashable {
+        let pid: Int32, path: String
+        init(_ row: Item) { pid = row.pid; path = row.path }
+    }
+    private let lock = NSLock()
+    private let now: () -> ContinuousClock.Instant
+    private let collect: () -> [Item]
+    private var last: ContinuousClock.Instant?
+    private var values = [Key: (Double, Double)]()
+
+    init(now: @escaping () -> ContinuousClock.Instant = { .now }, collect: @escaping () -> [Item]) {
+        self.now = now
+        self.collect = collect
+    }
+
+    func apply(_ rows: inout [Item]) {
+        lock.lock(); defer { lock.unlock() }
+        let me = getuid()
+        let keys = Set(rows.lazy.filter { $0.uid != me }.map(Key.init))
+        if !keys.isEmpty && (last.map { now() >= $0 + .seconds(60) } ?? true) {
+            values.removeAll(keepingCapacity: true)
+            for row in collect() where row.uid != me {
+                values[Key(row)] = (row.cpu, row.ram)
+            }
+            last = now()
+        }
+        values = values.filter { keys.contains($0.key) }
+        for i in rows.indices where rows[i].uid != me {
+            let usage = values[Key(rows[i])] ?? (0, 0)
+            rows[i].cpu = usage.0
+            rows[i].ram = usage.1
+        }
+    }
+}
+
+private let otherUsage = OtherUsage {
+    guard let output = try? psOutput() else { return [] }
+    return output.split(separator: "\n").compactMap { line in
+        guard var row = parseProcessLine(line), !row.mine else { return nil }
+        row.path = pathOf(row.pid)
+        return row
+    }
+}
+
+public func snapshot() throws -> [Item] {
+    try nativeSnapshot() ?? psSnapshot()
+}
+
+package func nativeSnapshot() -> [Item]? {
+    var count: Int32 = 0
+    guard let buffer = processRows(&count) else { return nil }
+    defer { free(buffer) }
+    let now = Date().timeIntervalSince1970, me = getuid()
+    var rows = [Item]()
+    rows.reserveCapacity(Int(count))
+    for r in UnsafeBufferPointer(start: buffer, count: Int(count)) {
+        if r.uid == me && r.start == 0 { continue }
+        let age = max(0, now - Double(r.start) / 1e6)
+        rows.append(Item(pid: r.pid, parent: r.parent, uid: r.uid,
+                         cpu: age > 0 ? 100 * r.seconds / age : 0, ram: Double(r.resident) / 1048576,
+                         age: elapsedTime(Int(age)), path: pathOf(r.pid), start: r.start))
+    }
+    otherUsage.apply(&rows)
+    return rows
 }

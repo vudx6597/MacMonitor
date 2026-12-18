@@ -7,7 +7,7 @@ struct AnalyzePane: View {
     @Environment(Monitor.self) private var monitor
     @State private var path = NSHomeDirectory()
     @State private var nodes = [DiskNode]()
-    @State private var cache = [String: [DiskNode]]()
+    @State private var cache = PathCache<[DiskNode]>(limit: 64)
     @State private var loading = false
     @State private var work: Task<Void, Never>?
     @State private var trash: DiskNode?
@@ -182,7 +182,7 @@ struct AnalyzePane: View {
         do {
             try await n.moveToTrash()
             // Parents now show a stale size; drop them so they are measured again.
-            cache = cache.filter { !n.path.hasPrefix($0.key + "/") && $0.key != n.path }
+            cache.invalidate(n.path)
             if path == (n.path as NSString).deletingLastPathComponent {
                 nodes.removeAll { $0.id == n.id }
                 cache[path] = nodes
