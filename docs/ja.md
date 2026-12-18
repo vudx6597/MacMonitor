@@ -33,3 +33,9 @@ open MacMonitor.app
 Xcode 26 以降と macOS 26 SDK を使用します。変更をコミットしてから次のスクリプトでユニバーサル版の DMG、ZIP と SHA-256 チェックサムを生成できます。 `./Tools/package.sh`
 
 `.build/releases/2.0/` · `MacMonitor-2.0-universal.dmg` · `MacMonitor-2.0-universal.zip` · `SHA256SUMS.txt`
+
+## ライセンス
+
+MacMonitor は [GNU 一般公衆利用許諾書 バージョン 3.0](../LICENSE) のもとで提供されるフリーソフトウェアです。使用、調査、改変、共有ができます。改変版を配布する場合は、同じライセンスでソースコードを公開する必要があります。
+
+ディスククリーンアップの項目は、tw93 による [Mole](https://github.com/tw93/mole)（同じく GPL-3.0）を参考にしています。

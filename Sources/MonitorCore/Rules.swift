@@ -62,7 +62,8 @@ public func flagged(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<S
                     autostart: [String: String] = [:],
                     signer: (Item) -> Signer? = { codeSignature(of: $0.pid) },
                     cwd: (Int32) -> String = workingDirectory,
-                    checkAlive: Bool = true) -> [Item] {
+                    checkAlive: Bool = true,
+                    trash: (Item) -> URL? = { $0.resolveTrashTarget() }) -> [Item] {
     rows.compactMap { row in
         var i = row
         guard i.pid > 1, i.pid != getpid(), i.path.hasPrefix("/"),
@@ -92,7 +93,7 @@ public func flagged(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<S
         if i.trusted { i.reasons.removeAll { !$0.isResource } }
         guard rules.showAll || !i.reasons.isEmpty else { return nil }
         if checkAlive { guard i.start == 0 || birth(i.pid) == i.start else { return nil } }
-        i.trashURL = i.resolveTrashTarget()
+        i.trashURL = trash(i)
         return i
     }
 }

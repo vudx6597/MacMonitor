@@ -24,6 +24,10 @@ public final class Sampler: @unchecked Sendable {
     private var signers = [String: Signer?]()
     private var history = [String: [Point]]()
     private var systemHistory = [SystemSample]()
+    private var trash = [String: URL?]()
+    private var launches = [String: String]()
+    private var dates = [Date?]()
+    private var refreshed = Date.distantPast
     private let system = SystemProbe()
 
     public init() {}
@@ -49,11 +53,24 @@ public final class Sampler: @unchecked Sendable {
 
         let totals = groupTotals(rows)
         let ports = listeners()
-        var items = flagged(rows, rules: rules, ports: ports ?? [:], autostart: autostartEntries(), signer: { row in
+        let modified = launchDirectories.map { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
+        if dates != modified || Date().timeIntervalSince(refreshed) >= 60 {
+            launches = autostartEntries()
+            dates = modified
+            refreshed = Date()
+        }
+        var eligible = Set<String>()
+        var items = flagged(rows, rules: rules, ports: ports ?? [:], autostart: launches, signer: { row in
+            eligible.insert(row.id)
             if let cached = self.signers[row.id] { return cached }
             let s = codeSignature(of: row.pid)
             self.signers.updateValue(s, forKey: row.id)
             return s
+        }, trash: { item in
+            if let hit = self.trash[item.id] { return hit }
+            let url = item.resolveTrashTarget()
+            self.trash.updateValue(url, forKey: item.id)
+            return url
         })
 
         let parents = Dictionary(rows.map { ($0.pid, $0.parent) }, uniquingKeysWith: { a, _ in a })
@@ -66,7 +83,8 @@ public final class Sampler: @unchecked Sendable {
         signers = signers.filter { live.contains($0.key) }
         let date = Date()
         var nextHistory = [String: [Point]]()
-        for r in rows {
+        trash = trash.filter { live.contains($0.key) }
+        for r in rows where eligible.contains(r.id) && signers[r.id]??.apple != true {
             var points = history[r.id] ?? []
             points.append(Point(time: date, cpu: r.cpu, ram: r.ram, disk: r.disk))
             nextHistory[r.id] = Array(points.suffix(Self.keep))

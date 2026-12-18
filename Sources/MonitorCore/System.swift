@@ -13,10 +13,13 @@ public struct SystemSample: Hashable, Sendable, Identifiable {
     public var diskTotal: Int64 = 0, diskFree: Int64 = 0
     /// Bytes per second over all disks.
     public var diskRead: Double?, diskWrite: Double?
+    public var pressure = Pressure.normal
 
     public init() {}
     public var id: Date { time }
     public var memoryUsed: UInt64 { memoryApp + memoryWired + memoryCompressed }
+    /// Neither used nor holding file cache.
+    public var memoryFree: UInt64 { memoryTotal > memoryUsed + memoryCached ? memoryTotal - memoryUsed - memoryCached : 0 }
     public var memoryPercent: Double { memoryTotal == 0 ? 0 : Double(memoryUsed) / Double(memoryTotal) * 100 }
     public var swapPercent: Double { swapTotal == 0 ? 0 : Double(swapUsed) / Double(swapTotal) * 100 }
     public var diskUsed: Int64 { diskTotal - diskFree }
@@ -48,7 +51,7 @@ final class SystemProbe {
     private var disk: (read: UInt64, written: UInt64, at: UInt64)?
 
     func sample() -> SystemSample {
-        var s = SystemSample()
+        var s = memorySample()
         var t = CPUTicks()
         if cpuTicks(&t) == 0 {
             if let p = ticks {
@@ -58,15 +61,10 @@ final class SystemProbe {
             }
             ticks = t
         }
-        var m = MemoryInfo()
-        if memoryInfo(&m) == 0 {
-            s.memoryTotal = m.total; s.memoryApp = m.app; s.memoryWired = m.wired
-            s.memoryCompressed = m.compressed; s.memoryCached = m.cached
-            s.swapTotal = m.swapTotal; s.swapUsed = m.swapUsed
-        }
-        if let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]) {
+        if let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey]) {
             s.diskTotal = Int64(v.volumeTotalCapacity ?? 0)
             s.diskFree = v.volumeAvailableCapacityForImportantUsage ?? 0
+            if s.diskFree <= 0 { s.diskFree = Int64(v.volumeAvailableCapacity ?? 0) }
         }
         let now = DispatchTime.now().uptimeNanoseconds
         if let d = diskBytes() {

@@ -33,3 +33,9 @@ open MacMonitor.app
 Use Xcode 26 or later with the macOS 26 SDK. To create a universal DMG, ZIP and SHA-256 checksums from a clean Git commit, run `./Tools/package.sh`
 
 `.build/releases/2.0/` · `MacMonitor-2.0-universal.dmg` · `MacMonitor-2.0-universal.zip` · `SHA256SUMS.txt`
+
+## License
+
+MacMonitor is free software under the [GNU General Public License v3.0](LICENSE). You can use, study, change and share it. If you distribute a modified version, you must release its source code under the same license.
+
+The disk cleaning categories are adapted from [Mole](https://github.com/tw93/mole) by tw93, which is also licensed under GPL-3.0.

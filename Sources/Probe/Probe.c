@@ -6,6 +6,9 @@
 #include <sys/resource.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <sys/attr.h>
+#include <sys/vnode.h>
+#include <stdlib.h>
 
 static int bsdInfo(int pid, struct proc_bsdinfo *b) {
     return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, b, sizeof *b) == sizeof *b;
@@ -84,4 +87,194 @@ int memoryInfo(MemoryInfo *m) {
         m->swapTotal = m->swapUsed = 0;
     }
     return 0;
+}
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+#ifndef O_NOFOLLOW_ANY
+#define O_NOFOLLOW_ANY 0x20000000
+#endif
+
+/* lenient: skip what cannot be read, other volumes and special files instead of failing. */
+static int walkAt(int at, const char *name, dev_t device, int flags, int lenient, int depth,
+                  int (*stop)(void), TreeSize *size) {
+    int remove = flags & TREE_REMOVE;
+    if (stop && (size->entries & 255) == 0 && stop()) { errno = ECANCELED; return -1; }
+    if (depth > 200) { errno = ELOOP; return -1; }
+    struct stat s;
+    if (fstatat(at, name, &s, AT_SYMLINK_NOFOLLOW) != 0) return lenient ? 0 : -1;
+    if (s.st_dev != device) { if (lenient) return 0; errno = EPERM; return -1; }
+    int64_t own = (int64_t)s.st_blocks * 512;
+    size->entries += 1;
+    switch (s.st_mode & S_IFMT) {
+    case S_IFREG:
+    case S_IFLNK:
+        break;
+    case S_IFDIR:
+        goto folder;
+    default: /* socket, pipe or device: something is probably using it */
+        if (flags & TREE_SPECIAL) break;
+        if (lenient) return 0;
+        errno = EPERM; return -1;
+    }
+    /* When removing, only what is really gone counts as freed. */
+    if (remove && unlinkat(at, name, 0) != 0) return -1;
+    size->bytes += own;
+    return 0;
+
+folder:;
+    int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return lenient ? 0 : -1;
+    struct stat opened;
+    if (fstat(fd, &opened) != 0 || opened.st_ino != s.st_ino || opened.st_dev != s.st_dev) {
+        close(fd); errno = EPERM; return -1; /* replaced between the stat and the open */
+    }
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return -1; }
+    int result = 0, failed = 0;
+    struct dirent *e;
+    while ((errno = 0, e = readdir(dir)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        if (walkAt(dirfd(dir), e->d_name, device, flags, lenient, depth + 1, stop, size) == 0) continue;
+        if (errno == ECANCELED) { result = -1; break; }
+        if (lenient) continue;
+        /* Removing: one locked file must not keep the rest of the cache. Every entry is still
+           checked on its own, so skipping one never reaches outside the target. */
+        if (remove) { if (!failed) failed = errno ? errno : EIO; continue; }
+        result = -1; break;
+    }
+    if (result == 0 && e == NULL && errno != 0 && !lenient) result = -1;
+    int saved = errno;
+    closedir(dir);
+    errno = saved;
+    if (result != 0) return -1;
+    if (failed) { errno = failed; return -1; }
+    if (remove && unlinkat(at, name, AT_REMOVEDIR) != 0) return -1;
+    size->bytes += own;
+    return 0;
+}
+
+/* Measuring only: getattrlistbulk returns a whole batch of entries per system call, where
+   readdir + fstatat needs one call per entry. Same rules as walkAt without TREE_REMOVE. */
+static int measureDir(int fd, dev_t device, int flags, int lenient, int depth,
+                      int (*stop)(void), TreeSize *size) {
+    if (depth > 200) { errno = ELOOP; return -1; }
+    struct attrlist want = {
+        .bitmapcount = ATTR_BIT_MAP_COUNT,
+        .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_DEVID |
+                      ATTR_CMN_OBJTYPE | ATTR_CMN_FILEID | ATTR_CMN_ERROR,
+        .fileattr = ATTR_FILE_ALLOCSIZE,
+    };
+    enum { BUFFER = 32 * 1024 };
+    char *buffer = malloc(BUFFER);
+    if (!buffer) return -1;
+    int result = 0;
+    for (;;) {
+        int count = getattrlistbulk(fd, &want, buffer, BUFFER, FSOPT_PACK_INVAL_ATTRS);
+        if (count < 0) { result = lenient ? 0 : -1; break; }
+        if (count == 0) break;
+        char *entry = buffer;
+        for (int i = 0; i < count && result == 0; i++) {
+            uint32_t length; memcpy(&length, entry, 4);
+            char *field = entry + 4;
+            attribute_set_t got; memcpy(&got, field, sizeof got); field += sizeof got;
+            uint32_t failure = 0;
+            if (got.commonattr & ATTR_CMN_ERROR) { memcpy(&failure, field, 4); field += 4; }
+            attrreference_t ref; memcpy(&ref, field, sizeof ref);
+            const char *name = field + ref.attr_dataoffset; field += sizeof ref;
+            dev_t dev; memcpy(&dev, field, sizeof dev); field += sizeof dev;
+            fsobj_type_t type; memcpy(&type, field, sizeof type); field += sizeof type;
+            uint64_t fileID; memcpy(&fileID, field, 8); field += 8;
+            off_t allocated = 0; memcpy(&allocated, field, sizeof allocated);
+            entry += length;
+
+            if (stop && (size->entries & 255) == 0 && stop()) { errno = ECANCELED; result = -1; break; }
+            if (failure) { if (!lenient) { errno = (int)failure; result = -1; } continue; }
+            if (dev != device) { if (!lenient) { errno = EPERM; result = -1; } continue; }
+            size->entries += 1;
+            if (type == VREG || type == VLNK) { size->bytes += allocated; continue; }
+            if (type != VDIR) {
+                if (!(flags & TREE_SPECIAL) && !lenient) { errno = EPERM; result = -1; }
+                continue;
+            }
+            int child = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (child < 0) { if (!lenient) result = -1; continue; }
+            struct stat opened;
+            if (fstat(child, &opened) != 0 || opened.st_ino != fileID || opened.st_dev != device) {
+                close(child);
+                if (!lenient) { errno = EPERM; result = -1; } /* replaced while we looked */
+                continue;
+            }
+            result = measureDir(child, device, flags, lenient, depth + 1, stop, size);
+            int saved = errno;
+            close(child);
+            errno = saved;
+            if (lenient && result != 0 && errno != ECANCELED) result = 0;
+        }
+        if (result != 0) break;
+    }
+    int saved = errno;
+    free(buffer);
+    errno = saved;
+    return result;
+}
+
+/* Measures one entry of `at` the way walkAt would, using the bulk reader below directories. */
+static int measureAt(int at, const char *name, dev_t device, int flags, int lenient,
+                     int (*stop)(void), TreeSize *size) {
+    struct stat s;
+    if (fstatat(at, name, &s, AT_SYMLINK_NOFOLLOW) != 0) return lenient ? 0 : -1;
+    if (s.st_dev != device) { if (lenient) return 0; errno = EPERM; return -1; }
+    if ((s.st_mode & S_IFMT) != S_IFDIR) return walkAt(at, name, device, flags, lenient, 0, stop, size);
+    size->bytes += (int64_t)s.st_blocks * 512;
+    size->entries += 1;
+    int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return lenient ? 0 : -1;
+    struct stat opened;
+    int result;
+    if (fstat(fd, &opened) != 0 || opened.st_ino != s.st_ino || opened.st_dev != s.st_dev) {
+        errno = EPERM; result = -1;
+    } else {
+        result = measureDir(fd, device, flags, lenient, 1, stop, size);
+    }
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return result;
+}
+
+int treeWalk(const char *parent, const char *name, uint64_t inode, int32_t device, int flags,
+             int (*stop)(void), TreeSize *size) {
+    size->bytes = 0; size->entries = 0;
+    if (!name[0] || strchr(name, '/') || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        errno = EINVAL; return -1;
+    }
+    int fd = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat s;
+    int result = -1;
+    if (fstatat(fd, name, &s, AT_SYMLINK_NOFOLLOW) == 0) {
+        int kind = s.st_mode & S_IFMT;
+        if ((inode && s.st_ino != inode) || (kind != S_IFDIR && kind != S_IFREG)) errno = EPERM;
+        else if (flags & TREE_REMOVE) result = walkAt(fd, name, (dev_t)device, flags, 0, 0, stop, size);
+        else result = measureAt(fd, name, (dev_t)device, flags, 0, stop, size);
+    }
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return result;
+}
+
+int treeMeasure(const char *path, int (*stop)(void), TreeSize *size) {
+    size->bytes = 0; size->entries = 0;
+    struct stat s;
+    if (lstat(path, &s) != 0) return -1;
+    int at = AT_FDCWD;
+    errno = 0;
+    int result = measureAt(at, path, s.st_dev, 0, 1, stop, size);
+    return errno == ECANCELED ? -1 : result;
 }

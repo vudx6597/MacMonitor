@@ -33,3 +33,9 @@ open MacMonitor.app
 Dùng Xcode 26 trở lên với SDK macOS 26. Để tạo DMG và ZIP cho cả hai kiến trúc kèm mã SHA-256 từ commit hiện tại, hãy commit các thay đổi rồi chạy `./Tools/package.sh`
 
 `.build/releases/2.0/` · `MacMonitor-2.0-universal.dmg` · `MacMonitor-2.0-universal.zip` · `SHA256SUMS.txt`
+
+## Giấy phép
+
+MacMonitor là phần mềm tự do theo [Giấy phép Công cộng GNU phiên bản 3.0](../LICENSE). Bạn được dùng, tìm hiểu, sửa đổi và chia sẻ. Nếu phát hành bản đã sửa đổi, bạn phải công bố mã nguồn theo cùng giấy phép.
+
+Các nhóm dọn ổ đĩa được phỏng theo [Mole](https://github.com/tw93/mole) của tw93, cũng theo giấy phép GPL-3.0.

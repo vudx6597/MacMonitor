@@ -7,7 +7,6 @@ struct Dashboard: View {
     @State private var sort = [KeyPathComparator(\Item.cpu, order: .reverse)]
     @State private var query = ""
     @AppStorage("treeView") private var asTree = true
-    @AppStorage("inspector") private var showInspector = true
     @State private var request: Request?
     @State private var busy = false
 
@@ -26,31 +25,39 @@ struct Dashboard: View {
 
     private var selected: Item? { monitor.items.first { $0.id == monitor.selection } }
 
+    static let colors = [Color(red: 0.2, green: 0.8, blue: 0.75), Color(red: 0.25, green: 0.45, blue: 1.0)]
+    private static let alert = [Color(red: 1.0, green: 0.6, blue: 0.2), Color(red: 1.0, green: 0.3, blue: 0.4)]
+
     var body: some View {
-        VStack(spacing: 0) {
-            SystemBar().padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 16)
-            table
-            footer
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                header
+                if !monitor.warnings.isEmpty { strip }
+                Divider()
+                table
+                    .scrollContentBackground(.hidden)
+                Divider()
+                footer
+            }
+            // A plain column on the page background (not the system inspector with its own
+            // material); it slides in while a process is selected.
+            if let i = selected {
+                Divider()
+                Detail(item: i, history: monitor.history[i.id] ?? [], trusted: monitor.isTrusted(i),
+                       act: { request = Request(i, $0) }, toggleTrust: { monitor.toggleTrust(i) },
+                       close: { monitor.selection = nil })
+                    .disabled(busy)
+                    .frame(width: 330)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
-        .frame(minWidth: 940, minHeight: 640)
+        .animation(.snappy(duration: 0.28), value: selected == nil)
+        .frame(minWidth: 560, minHeight: 420)
         .navigationTitle("MacMonitor")
         .navigationSubtitle(subtitle)
         .toolbar { toolbar }
         .searchable(text: $query, placement: .toolbar, prompt: L("Tên, PID hoặc đường dẫn"))
-        .inspector(isPresented: $showInspector) {
-            Group {
-                if let i = selected {
-                    Detail(item: i, history: monitor.history[i.id] ?? [], trusted: monitor.isTrusted(i),
-                           act: { request = Request(i, $0) }, toggleTrust: { monitor.toggleTrust(i) })
-                } else {
-                    EmptyDetail()
-                }
-            }
-            .disabled(busy)
-            .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
-        }
         .onChange(of: query) { monitor.selection = nil }
-        .onChange(of: monitor.selection) { if monitor.selection != nil { showInspector = true } }
         .alert(request.map { String(format: L("%@ %@ (PID %d)?"), $0.title, $0.item.name, Int($0.item.pid)) } ?? "",
                isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
                presenting: request) { r in
@@ -61,6 +68,63 @@ struct Dashboard: View {
         }
     }
 
+    private var header: some View {
+        @Bindable var monitor = monitor
+        let count = monitor.warnings.count
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L("Tiến trình")).font(.title2.weight(.semibold))
+                HStack(spacing: 6) {
+                    Circle().fill(monitor.paused ? Color.orange : .green).frame(width: 6, height: 6)
+                    Text(String(format: L("%d tiến trình"), monitor.items.count) + " · "
+                         + (monitor.paused ? L("Đã tạm dừng") : L("Cập nhật mỗi 5 giây")))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Label(count == 0 ? L("Mọi thứ ổn") : String(format: L("%d cảnh báo"), count),
+                  systemImage: count == 0 ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(count == 0 ? Color.green : .orange)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background((count == 0 ? Color.green : .orange).opacity(0.12), in: Capsule())
+            Picker(L("Phạm vi"), selection: $monitor.showAll) {
+                Text(L("Cảnh báo")).tag(false)
+                Text(L("Ngoài Apple")).tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
+    }
+
+    /// Flagged processes as flat chips, most serious first; a click opens the details.
+    private var strip: some View {
+        let list = monitor.warnings.sorted { ($0.severity == .review ? 0 : 1, -$0.cpu) < ($1.severity == .review ? 0 : 1, -$1.cpu) }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(list.prefix(16)) { i in
+                    let on = monitor.selection == i.id
+                    Button { monitor.selection = i.id } label: {
+                        HStack(spacing: 6) {
+                            Image(nsImage: Icons.image(for: i.path)).resizable().frame(width: 16, height: 16)
+                            Text(i.name).fontWeight(.medium).lineLimit(1)
+                            Text(i.reasons.first?.text ?? "").foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(i.severity.tint.opacity(on ? 0.22 : 0.1), in: Capsule())
+                        .overlay(Capsule().strokeBorder(i.severity.tint.opacity(on ? 0.6 : 0), lineWidth: 1))
+                        .frame(maxWidth: 280)
+                    }
+                    .buttonStyle(.plain)
+                    .help(i.reasons.map(\.text).joined(separator: "\n"))
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .padding(.bottom, 12)
+    }
+
     private var subtitle: String {
         let warnings = monitor.warnings.count
         return warnings == 0 ? L("Không có cảnh báo") : String(format: L("%d cảnh báo"), warnings)
@@ -68,13 +132,6 @@ struct Dashboard: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         @Bindable var monitor = monitor
-        ToolbarItem(placement: .navigation) {
-            Picker(L("Phạm vi"), selection: $monitor.showAll) {
-                Text(L("Cảnh báo")).tag(false)
-                Text(L("Ngoài Apple")).tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-        }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { monitor.paused.toggle() } label: {
                 Label(monitor.paused ? L("Tiếp tục") : L("Tạm dừng"), systemImage: monitor.paused ? "play.fill" : "pause.fill")
@@ -104,8 +161,6 @@ struct Dashboard: View {
                 Label(L("Tuỳ chọn"), systemImage: "slider.horizontal.3")
             }
             .help(String(format: L("CPU ≥ %d%% hoặc RAM ≥ %d MB"), monitor.cpuLimit, monitor.ramLimit))
-            Button { showInspector.toggle() } label: { Label(L("Chi tiết"), systemImage: "sidebar.trailing") }
-                .help(L("Hiện hoặc ẩn chi tiết"))
         }
     }
 
@@ -133,13 +188,13 @@ struct Dashboard: View {
                 .accessibilityHint(i.severity.text)
             }.width(min: 200, ideal: 260)
             TableColumn("CPU", value: \.cpu) { i in
-                metric(String(format: "%.1f", i.cpu), .cpu, i)
+                metric(String(format: "%.1f", i.cpu), .cpu, i, share: i.cpu / 100)
                     .help(split(i, own[i.id]) { String(format: "%.1f%%", $0.cpu) })
-            }.width(64)
+            }.width(90)
             TableColumn("RAM", value: \.ram) { i in
-                metric(String(format: "%.0f MB", i.ram), .ram, i)
+                metric(String(format: "%.0f MB", i.ram), .ram, i, share: i.ram / topRAM)
                     .help(split(i, own[i.id]) { String(format: "%.0f MB", $0.ram) })
-            }.width(80)
+            }.width(110)
             TableColumn(L("Đĩa"), value: \.disk) { i in
                 Text(i.disk >= 1024 ? rate(i.disk) : "—").monospacedDigit()
                     .foregroundStyle(i.disk >= 1024 ? .primary : .tertiary)
@@ -174,10 +229,7 @@ struct Dashboard: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Circle().fill(monitor.paused ? Color.orange : .green).frame(width: 6, height: 6)
-            Text(monitor.paused ? L("Đã tạm dừng") : L("Cập nhật mỗi 5 giây"))
             if treeMode {
-                Text("·")
                 Text(L("Dạng cây: CPU, RAM và đĩa của dòng cha là tổng cả nhóm"))
             }
             if !monitor.portsAvailable {
@@ -196,12 +248,25 @@ struct Dashboard: View {
         return String(format: L("Riêng tiến trình: %@ · Cả nhóm (%d tiến trình con): %@"), value(own), g.count, value(row))
     }
 
-    private func metric(_ text: String, _ kind: Reason, _ item: Item) -> some View {
+    private var topRAM: Double { max(1, monitor.items.map(\.ram).max() ?? 1) }
+
+    /// Value with a thin bar underneath showing its share.
+    private func metric(_ text: String, _ kind: Reason, _ item: Item, share: Double) -> some View {
         let high = item.reasons.contains(kind)
         let tint = item.severity == .both ? Color.red : (kind == .cpu ? Severity.cpu.tint : Severity.ram.tint)
-        return Text(text).monospacedDigit()
-            .fontWeight(high ? .semibold : treeMode && item.group != nil ? .medium : .regular)
-            .foregroundStyle(high ? tint : .primary)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(text).monospacedDigit()
+                .fontWeight(high ? .semibold : treeMode && item.group != nil ? .medium : .regular)
+                .foregroundStyle(high ? tint : .primary)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary.opacity(0.6))
+                    Capsule().fill(high ? tint : Color.secondary.opacity(0.55))
+                        .frame(width: max(2, g.size.width * min(1, max(0, share))))
+                }
+            }
+            .frame(height: 3)
+        }
     }
 
     /// Nests each process under its nearest listed ancestor, skipping hidden ones

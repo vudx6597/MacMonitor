@@ -33,3 +33,9 @@ open MacMonitor.app
 使用 Xcode 26 或更高版本及 macOS 26 SDK。提交所有更改后，运行以下脚本生成通用版 DMG、ZIP 和 SHA-256 校验和 `./Tools/package.sh`
 
 `.build/releases/2.0/` · `MacMonitor-2.0-universal.dmg` · `MacMonitor-2.0-universal.zip` · `SHA256SUMS.txt`
+
+## 许可证
+
+MacMonitor 是自由软件，采用 [GNU 通用公共许可证第 3 版](../LICENSE)。你可以使用、研究、修改和分享它。如果分发修改后的版本，必须以相同许可证公开其源代码。
+
+磁盘清理的类别改编自 tw93 的 [Mole](https://github.com/tw93/mole)，它同样采用 GPL-3.0 许可证。
