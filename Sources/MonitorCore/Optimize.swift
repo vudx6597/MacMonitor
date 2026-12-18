@@ -147,21 +147,25 @@ public struct DiskNode: Identifiable, Hashable, Sendable {
 
     /// The children of a folder with their sizes, largest first. Folders are measured in parallel.
     public static func children(of path: String) async -> [DiskNode] {
+        guard !Task.isCancelled else { return [] }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
         return await withTaskGroup(of: DiskNode?.self) { group in
             var pending = names[...]
             func next() {
-                guard let n = pending.popFirst() else { return }
+                guard !Task.isCancelled, let n = pending.popFirst() else { return }
                 group.addTask(priority: .utility) {
-                    let p = path == "/" ? "/" + n : path + "/" + n
-                    guard let stamp = FileStamp(p) else { return nil }
-                    return DiskNode(path: p, name: n, size: Disk.measure(p), folder: stamp.type == S_IFDIR,
-                                    stamp: stamp)
+                    await DiskReads.shared.run {
+                        let p = path == "/" ? "/" + n : path + "/" + n
+                        guard let stamp = FileStamp(p) else { return nil }
+                        return DiskNode(path: p, name: n, size: Disk.measure(p), folder: stamp.type == S_IFDIR,
+                                        stamp: stamp)
+                    } ?? nil
                 }
             }
-            for _ in 0..<4 { next() }
+            for _ in 0..<DiskReads.limit { next() }
             var nodes = [DiskNode]()
             for await node in group {
+                guard !Task.isCancelled else { return [] }
                 if let node { nodes.append(node) }
                 next()
             }

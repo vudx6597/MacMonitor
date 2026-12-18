@@ -148,6 +148,7 @@ extension Language {
         Ngoài thư mục dự án đã chọn.|Outside the selected project folders.|不在所选项目文件夹内。|選択したプロジェクトフォルダの範囲外です。
         Đã xoá %@ · Đã chuyển %@ vào Thùng rác|Deleted %@ · Moved %@ to the Trash|已删除 %@ · 已移到废纸篓 %@|%@ を削除 · %@ をゴミ箱に移動
         Thay đổi dung lượng trống: %@|Free space change: %@|可用空间变化：%@|空き容量の変化：%@
+        Cảnh báo theo ứng dụng|Per-app alerts|按应用提醒|アプリごとに警告
         Đang mở, hãy thoát trước khi dọn|Open; quit it before cleaning|正在运行，请先退出再清理|起動中です。終了してから削除してください
         Đang quét…|Scanning…|正在扫描…|スキャン中…
         Đang theo dõi|Monitoring|正在监控|監視中

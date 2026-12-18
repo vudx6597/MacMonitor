@@ -128,7 +128,7 @@ struct Dashboard: View {
                         HStack(spacing: 6) {
                             Image(nsImage: Icons.image(for: i.path)).resizable().frame(width: 16, height: 16)
                             Text(i.name).fontWeight(.medium).lineLimit(1)
-                            Text(i.reasons.first?.text ?? "").foregroundStyle(.secondary).lineLimit(1)
+                            Text(i.appAlert?.summary ?? i.reasons.first?.text ?? "").foregroundStyle(.secondary).lineLimit(1)
                         }
                         .font(.caption)
                         .padding(.horizontal, 10).padding(.vertical, 5)
@@ -137,7 +137,7 @@ struct Dashboard: View {
                         .frame(maxWidth: 280)
                     }
                     .buttonStyle(.plain)
-                    .help(i.reasons.map(\.text).joined(separator: "\n"))
+                    .help((i.reasons.map(\.text) + (i.appAlert?.processes ?? [])).joined(separator: "\n"))
                 }
             }
             .padding(.horizontal, 20)
@@ -170,6 +170,7 @@ struct Dashboard: View {
                         ForEach([100, 200, 300, 500, 1024, 2048], id: \.self) { n in Text(String(n) + " MB").tag(n) }
                     }
                 }
+                Toggle(L("Cảnh báo theo ứng dụng"), isOn: $monitor.perApp)
                 Toggle(L("Thông báo khi có cảnh báo mới"), isOn: $monitor.notify)
                 Picker(L("Ngôn ngữ"), selection: $monitor.language) {
                     ForEach(Language.names.indices, id: \.self) { i in Text(Language.names[i]).tag(i) }
@@ -229,7 +230,7 @@ struct Dashboard: View {
             TableColumn(L("Đã chạy"), value: \.start) { Text($0.age).monospacedDigit().foregroundStyle(.secondary) }.width(min: 70, ideal: 96)
             TableColumn(L("Lý do"), value: \.reasonCount) { i in
                 Text(i.reasons.isEmpty ? "" : i.reasons.map(\.text).joined(separator: " · "))
-                    .foregroundStyle(.secondary).lineLimit(1).help(i.reasons.map(\.text).joined(separator: "\n"))
+                    .foregroundStyle(.secondary).lineLimit(1).help((i.reasons.map(\.text) + (i.appAlert?.processes ?? [])).joined(separator: "\n"))
             }.width(min: 140)
         }
         .tableStyle(.inset)

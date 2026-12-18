@@ -1,59 +1,63 @@
 import SwiftUI
 import MonitorCore
 
+@MainActor @Observable final class UninstallModel {
+    var apps = [InstalledApp]()
+    var loading = false
+    var query = ""
+    var order = 0
+    var selection: InstalledApp.ID?
+    var leftovers = [Leftover]()
+    var chosen = Set<String>()
+    var finding = false
+    var confirm = false
+    var message: (String, [String])?
+}
+
 /// Like `mo uninstall`: an app and the data it keeps in ~/Library go to the Trash together.
 struct UninstallPane: View {
     @Environment(Monitor.self) private var monitor
-    @State private var apps = [InstalledApp]()
-    @State private var loading = false
-    @State private var query = ""
-    @State private var order = 0
-    @State private var selection: InstalledApp.ID?
-    @State private var leftovers = [Leftover]()
-    @State private var chosen = Set<String>()
-    @State private var finding = false
-    @State private var confirm = false
-    @State private var message: (String, [String])?
+    @Bindable var model: UninstallModel
 
     private var visible: [InstalledApp] {
-        let list = apps.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.bundleID.localizedCaseInsensitiveContains(query) }
-        switch order {
+        let list = model.apps.filter { model.query.isEmpty || $0.name.localizedCaseInsensitiveContains(model.query) || $0.bundleID.localizedCaseInsensitiveContains(model.query) }
+        switch model.order {
         case 1: return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         case 2: return list.sorted { ($0.lastUsed ?? .distantPast) < ($1.lastUsed ?? .distantPast) }
         default: return list
         }
     }
-    private var app: InstalledApp? { apps.first { $0.id == selection } }
-    private var removed: Int64 { (app?.size ?? 0) + leftovers.filter { chosen.contains($0.id) }.reduce(0) { $0 + $1.size } }
+    private var app: InstalledApp? { model.apps.first { $0.id == model.selection } }
+    private var removed: Int64 { (app?.size ?? 0) + model.leftovers.filter { model.chosen.contains($0.id) }.reduce(0) { $0 + $1.size } }
 
     private let colors = Pane.uninstall.colors
 
     var body: some View {
         ZStack {
-            if let (title, errors) = message {
-                DoneView(ok: errors.isEmpty, title: title, subtitle: "", errors: errors, colors: colors) { message = nil }
+            if let (title, errors) = model.message {
+                DoneView(ok: errors.isEmpty, title: title, subtitle: "", errors: errors, colors: colors) { model.message = nil }
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            } else if loading && apps.isEmpty {
+            } else if model.loading && model.apps.isEmpty {
                 StageView(symbol: "app.badge", colors: colors, title: L("Đang đọc danh sách ứng dụng…"), spinning: true) {}
                     .transition(.opacity)
             } else {
                 grid.transition(.opacity)
             }
         }
-        .animation(.smooth(duration: 0.35), value: message == nil)
-        .animation(.smooth(duration: 0.35), value: apps.isEmpty)
-        .task { if apps.isEmpty { await load() } }
-        .onChange(of: selection) { Task { await inspect() } }
-        .sheet(isPresented: Binding(get: { selection != nil && message == nil }, set: { if !$0 { selection = nil } })) {
+        .animation(.smooth(duration: 0.35), value: model.message == nil)
+        .animation(.smooth(duration: 0.35), value: model.apps.isEmpty)
+        .onAppear { if model.apps.isEmpty && !model.loading { Task { await load() } } }
+        .onChange(of: model.selection) { Task { await inspect() } }
+        .sheet(isPresented: Binding(get: { model.selection != nil && model.message == nil }, set: { if !$0 { model.selection = nil } })) {
             detail
         }
     }
 
     private var grid: some View {
         VStack(spacing: 0) {
-            HeroHeader(symbol: "xmark.bin", colors: colors, value: bytes(apps.reduce(0) { $0 + $1.size }),
-                       caption: String(format: L("%d ứng dụng · %@"), apps.count, bytes(apps.reduce(0) { $0 + $1.size }))) {
-                Picker("", selection: $order) {
+            HeroHeader(symbol: "xmark.bin", colors: colors, value: bytes(model.apps.reduce(0) { $0 + $1.size }),
+                       caption: String(format: L("%d ứng dụng · %@"), model.apps.count, bytes(model.apps.reduce(0) { $0 + $1.size }))) {
+                Picker("", selection: $model.order) {
                     Text(L("Dung lượng")).tag(0)
                     Text(L("Tên")).tag(1)
                     Text(L("Lâu không dùng")).tag(2)
@@ -62,9 +66,9 @@ struct UninstallPane: View {
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(L("Tìm ứng dụng"), text: $query).textFieldStyle(.plain)
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                TextField(L("Tìm ứng dụng"), text: $model.query).textFieldStyle(.plain)
+                if !model.query.isEmpty {
+                    Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.borderless).foregroundStyle(.secondary)
                 }
             }
@@ -76,7 +80,7 @@ struct UninstallPane: View {
                     ForEach(visible) { tile($0) }
                 }
                 .padding(.horizontal, 20).padding(.bottom, 24)
-                .animation(.snappy, value: order)
+                .animation(.snappy, value: model.order)
             }
         }
     }
@@ -94,7 +98,7 @@ struct UninstallPane: View {
         .frame(maxWidth: .infinity)
         .card()
         .opacity(a.apple ? 0.5 : 1)
-        .onTapGesture { selection = a.id }
+        .onTapGesture { model.selection = a.id }
         .help(a.apple ? L("Ứng dụng của macOS không gỡ được") : a.path)
     }
 
@@ -125,14 +129,14 @@ struct UninstallPane: View {
                         }
                     }
                     Section {
-                        if finding {
+                        if model.finding {
                             HStack { ProgressView().controlSize(.small); Text(L("Đang tìm…")).foregroundStyle(.secondary) }
-                        } else if leftovers.isEmpty {
+                        } else if model.leftovers.isEmpty {
                             Text(L("Không có dữ liệu đi kèm trong Thư viện")).foregroundStyle(.secondary)
                         }
-                        ForEach(leftovers) { l in
+                        ForEach(model.leftovers) { l in
                             HStack(spacing: 8) {
-                                Toggle("", isOn: $chosen.contains(l.id)).labelsHidden().toggleStyle(.checkbox)
+                                Toggle("", isOn: $model.chosen.contains(l.id)).labelsHidden().toggleStyle(.checkbox)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text((l.path as NSString).lastPathComponent).lineLimit(1)
                                     Text(l.kind).font(.caption).foregroundStyle(.secondary)
@@ -149,60 +153,60 @@ struct UninstallPane: View {
                 .listStyle(.inset)
                 Divider()
                 HStack(spacing: 14) {
-                    Button(L("Huỷ")) { selection = nil }.keyboardShortcut(.cancelAction)
+                    Button(L("Huỷ")) { model.selection = nil }.keyboardShortcut(.cancelAction)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(bytes(removed)).font(.title3.weight(.semibold)).monospacedDigit()
                         Text(L("sẽ được chuyển vào Thùng rác")).font(.caption).foregroundStyle(.secondary)
                     }
-                    BigButton(title: L("Gỡ ứng dụng"), colors: colors, symbol: "trash", busy: monitor.cleaning) { confirm = true }
-                        .disabled(a.apple || finding || monitor.cleaning)
+                    BigButton(title: L("Gỡ ứng dụng"), colors: colors, symbol: "trash", busy: monitor.cleaning) { model.confirm = true }
+                        .disabled(a.apple || model.finding || monitor.cleaning)
                         .help(a.apple ? L("Ứng dụng của macOS không gỡ được") : "")
                 }
                 .padding(16)
             }
             .frame(width: 600, height: 540)
-            .confirmationDialog(String(format: L("Gỡ %@?"), a.name), isPresented: $confirm) {
+            .confirmationDialog(String(format: L("Gỡ %@?"), a.name), isPresented: $model.confirm) {
                 Button(L("Chuyển vào Thùng rác"), role: .destructive) { remove() }
                 Button(L("Huỷ"), role: .cancel) {}
             } message: {
                 Text(String(format: L("Ứng dụng và %d mục dữ liệu (%@) sẽ được chuyển vào Thùng rác. Ứng dụng đang mở sẽ được yêu cầu thoát."),
-                            chosen.count, bytes(removed)))
+                            model.chosen.count, bytes(removed)))
             }
         }
     }
 
     private func load() async {
-        loading = true
-        apps = await Apps.installed()
-        loading = false
+        model.loading = true
+        model.apps = await Apps.installed()
+        model.loading = false
     }
 
     private func inspect() async {
-        leftovers = []
-        chosen = []
+        model.leftovers = []
+        model.chosen = []
         guard let a = app else { return }
-        finding = true
+        model.finding = true
         let found = await Task.detached(priority: .userInitiated) { Apps.leftovers(of: a) }.value
-        guard selection == a.id else { return }
-        leftovers = found
-        chosen = Set(found.filter(\.automatic).map(\.id))
-        finding = false
+        guard model.selection == a.id else { return }
+        model.leftovers = found
+        model.chosen = Set(found.filter(\.automatic).map(\.id))
+        model.finding = false
     }
 
     private func remove() {
-        guard let a = app, !monitor.cleaning, !finding else { return }
-        let items = leftovers.filter { chosen.contains($0.id) }
+        guard let a = app, !monitor.cleaning, !model.finding else { return }
+        let items = model.leftovers.filter { model.chosen.contains($0.id) }
         let size = removed
         monitor.cleaning = true
         Task {
             let errors = await Apps.uninstall(a, leftovers: items)
             monitor.cleaning = false
-            message = (errors.isEmpty ? String(format: L("Đã gỡ %@ · %@ vào Thùng rác"), a.name, bytes(size))
+            model.message = (errors.isEmpty ? String(format: L("Đã gỡ %@ · %@ vào Thùng rác"), a.name, bytes(size))
                                       : String(format: L("Chưa gỡ xong %@"), a.name), errors)
             if errors.isEmpty {
-                apps.removeAll { $0.id == a.id }
-                selection = nil
+                model.apps.removeAll { $0.id == a.id }
+                model.selection = nil
             }
         }
     }

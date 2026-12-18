@@ -80,15 +80,24 @@ let keepRunning: Set<String> = ["com.apple.finder", "com.apple.dock", "com.apple
     }
 }
 
+/// Walk from the innermost bundle out to the first eligible owner.
+func innermostBundle(_ path: String, eligible: (String) -> Bool = { _ in true }) -> String? {
+    var end = path.endIndex
+    while let range = path.range(of: ".app/", options: .backwards, range: path.startIndex..<end) {
+        let bundle = String(path[..<path.index(before: range.upperBound)])
+        if eligible(bundle) { return bundle }
+        end = range.lowerBound
+    }
+    return nil
+}
+
 /// Adds up RAM per app. A process belongs to the innermost running bundle that contains it,
 /// so an app nested inside another (Simulator inside Xcode) is not counted twice.
 public func measure(_ apps: [OpenApp], _ rows: [Item]) -> [OpenApp] {
     let bundles = Dictionary(grouping: apps, by: \.bundle)
-        .map { (prefix: $0.key + "/", apps: $0.value) }
-        .sorted { $0.prefix.count > $1.prefix.count }
     var ram = [Int32: Double](), count = [Int32: Int]()
     for r in rows {
-        guard let matches = bundles.first(where: { r.path.hasPrefix($0.prefix) })?.apps else { continue }
+        guard let bundle = innermostBundle(r.path, eligible: { bundles[$0] != nil }), let matches = bundles[bundle] else { continue }
         // Multiple instances can share a bundle. Attribute each helper to just one instance.
         let owner = matches.first { $0.pid == r.pid } ?? matches.first { $0.pid == r.parent } ?? matches[0]
         ram[owner.pid, default: 0] += r.ram

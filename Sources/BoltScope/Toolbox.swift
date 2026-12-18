@@ -41,16 +41,17 @@ enum Pane: String, CaseIterable, Identifiable {
 
 /// The chosen cleanup tool.
 struct Toolbox: View {
+    @Environment(Monitor.self) private var monitor
     let pane: Pane
 
     var body: some View {
         switch pane {
         case .memory: MemoryPane()
-        case .clean: CleanPane()
-        case .projects: ProjectsPane()
-        case .uninstall: UninstallPane()
-        case .optimize: OptimizePane()
-        case .analyze: AnalyzePane()
+        case .clean: CleanPane(model: monitor.cleanModel)
+        case .projects: ProjectsPane(model: monitor.projectsModel)
+        case .uninstall: UninstallPane(model: monitor.uninstallModel)
+        case .optimize: OptimizePane(model: monitor.optimizeModel)
+        case .analyze: AnalyzePane(model: monitor.analyzeModel)
         }
     }
 }

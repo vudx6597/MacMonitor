@@ -39,12 +39,16 @@ private func category(_ section: CleanSection = .system) -> CleanCategory {
         let r = await Disk.clean(targets, admin: { _ in Issue.record("unexpected admin") },
                                  trash: { trashed.append($0) }, running: { [] }, space: { capacity.removeFirst() })
         #expect(trashed == [path])
+        #expect(r.removedIDs == [path])
+        let updated = await r.updating(merged.flatMap(\.targets))
+        #expect(updated.isEmpty)
         #expect(fm.fileExists(atPath: path))
         #expect(r.errors.isEmpty && r.removed == 1)
         #expect(r.trashBytes == 64 * 1024 && r.removedBytes == 0 && r.freeSpaceChange == -10)
         for app in [id, "ghost"] {
             let open = await Disk.clean(merged.flatMap(\.targets), admin: { _ in },
                                         trash: { _ in Issue.record("app open") }, running: { [app] })
+            #expect(open.retryIDs == [path])
             #expect(open.removed == 0 && open.errors.count == 1)
         }
     }
@@ -185,4 +189,34 @@ private func category(_ section: CleanSection = .system) -> CleanCategory {
         #expect(r.errors.first?.contains(L("Tệp đã thay đổi hoặc vẫn đang được sử dụng. Chưa xoá.")) == true)
         #expect(fm.fileExists(atPath: path))
     }
+}
+
+@Test func refreshOnlyFailedTargets() async throws {
+    let root = "/private/tmp/" + UUID().uuidString
+    defer { try? fm.removeItem(atPath: root) }
+    let failed = root + "/changed", untouched = root + "/other"
+    try fixture(failed)
+    try fixture(untouched)
+    var collector = Disk.Collector(category: category(), live: [])
+    collector.add(failed, root)
+    collector.add(untouched, root)
+    let targets = await collector.done().targets
+    for path in [failed, untouched] {
+        try Data(count: 32768).write(to: URL(fileURLWithPath: path), options: [])
+    }
+    let result = await Disk.clean(targets.filter { $0.id == failed }, admin: { _ in }, trash: { _ in })
+    #expect(result.retryIDs == [failed])
+    let updated = await result.updating(targets)
+    #expect(updated.first { $0.id == failed }?.size == 32768)
+    #expect(updated.first { $0.id == untouched }?.size == 65536)
+}
+
+@Test func cancelledReadsDiscardLateValues() async {
+    let result = await Task {
+        await DiskReads.shared.run {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return 42
+        }
+    }.value
+    #expect(result == nil)
 }

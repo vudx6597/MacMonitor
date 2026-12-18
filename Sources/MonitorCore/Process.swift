@@ -56,6 +56,7 @@ public struct Item: Identifiable, Hashable, Sendable {
     public var trusted = false
     /// This process plus all its descendants, hidden ones included. Nil without descendants.
     public var group: Totals?
+    public var appAlert: AppAlert?
     /// Parent, grandparent… up to launchd, hidden processes included.
     public var ancestors = [Int32]()
     /// Child processes, filled only for the tree view.

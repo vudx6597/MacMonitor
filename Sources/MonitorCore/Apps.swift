@@ -27,8 +27,9 @@ public enum Apps {
     static let folders = ["/Applications", home + "/Applications"]
 
     private static func bundles(in folder: String, depth: Int = 2) -> [String] {
-        guard depth > 0, let names = try? Disk.fm.contentsOfDirectory(atPath: folder) else { return [] }
+        guard !Task.isCancelled, depth > 0, let names = try? Disk.fm.contentsOfDirectory(atPath: folder) else { return [] }
         return names.flatMap { n -> [String] in
+            guard !Task.isCancelled else { return [] }
             let p = folder + "/" + n
             if n.hasSuffix(".app") { return [p] }
             return Disk.directory(p) && !n.hasPrefix(".") ? bundles(in: p, depth: depth - 1) : []
@@ -47,30 +48,35 @@ public enum Apps {
     }
 
     public static func installed() async -> [InstalledApp] {
+        guard !Task.isCancelled else { return [] }
         let paths = folders.flatMap { bundles(in: $0) }
         return await withTaskGroup(of: InstalledApp?.self) { group in
             var pending = paths[...]
             func next() {
-                guard let p = pending.popFirst() else { return }
+                guard !Task.isCancelled, let p = pending.popFirst() else { return }
                 group.addTask(priority: .utility) {
-                    guard let identity = FileStamp(p), identity.type == S_IFDIR, Disk.physical(p),
-                          let b = Bundle(path: p), let id = b.bundleIdentifier else { return nil }
-                    let info = b.infoDictionary ?? [:]
-                    let name = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String)
-                        ?? ((p as NSString).lastPathComponent as NSString).deletingPathExtension
-                    var app = InstalledApp(path: p, name: name, bundleID: id,
-                                           version: (info["CFBundleShortVersionString"] as? String) ?? "",
-                                           apple: id.hasPrefix("com.apple.") && !p.hasPrefix(home), identity: identity)
-                    app.size = Disk.measure(p)
-                    app.lastUsed = (try? URL(fileURLWithPath: p).resourceValues(forKeys: [.contentAccessDateKey]))?.contentAccessDate
-                    if let item = MDItemCreate(nil, p as CFString),
-                       let used = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date { app.lastUsed = used }
-                    return app
+                    await DiskReads.shared.run {
+                        guard let identity = FileStamp(p), identity.type == S_IFDIR, Disk.physical(p),
+                              let b = Bundle(path: p), let id = b.bundleIdentifier else { return nil }
+                        let info = b.infoDictionary ?? [:]
+                        let name = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String)
+                            ?? ((p as NSString).lastPathComponent as NSString).deletingPathExtension
+                        var app = InstalledApp(path: p, name: name, bundleID: id,
+                                               version: (info["CFBundleShortVersionString"] as? String) ?? "",
+                                               apple: id.hasPrefix("com.apple.") && !p.hasPrefix(home), identity: identity)
+                        app.size = Disk.measure(p)
+                        guard !Task.isCancelled else { return nil }
+                        app.lastUsed = (try? URL(fileURLWithPath: p).resourceValues(forKeys: [.contentAccessDateKey]))?.contentAccessDate
+                        if let item = MDItemCreate(nil, p as CFString),
+                           let used = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date { app.lastUsed = used }
+                        return app
+                    } ?? nil
                 }
             }
-            for _ in 0..<6 { next() }
+            for _ in 0..<DiskReads.limit { next() }
             var apps = [InstalledApp]()
             for await app in group {
+                guard !Task.isCancelled else { return [] }
                 if let app { apps.append(app) }
                 next()
             }

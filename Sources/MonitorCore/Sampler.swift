@@ -20,7 +20,7 @@ public struct RawSample: Sendable {
     let unfiltered: Scan
 
     public func applying(_ rules: Rules) -> Scan {
-        let items = unfiltered.items.compactMap { rules.match($0) }
+        let items = rules.apply(to: unfiltered.items)
         return Scan(items: items, history: unfiltered.history, system: unfiltered.system,
                     systemHistory: unfiltered.systemHistory, portsAvailable: unfiltered.portsAvailable)
     }

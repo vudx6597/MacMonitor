@@ -45,19 +45,55 @@ public enum Severity: CaseIterable, Sendable {
     }
 }
 
+public struct AppAlert: Hashable, Sendable {
+    public let cpu, ram: Double
+    public let processes: [String]
+
+    public var summary: String { String(format: "%.0f MB · %.1f%% CPU", ram, cpu) }
+}
+
 public struct Rules: Sendable {
     public var cpuLimit: Int, ramLimit: Int, showAll: Bool
+    public var perApp: Bool
     /// Trust keys (`Item.trustKey`). Trusted items keep CPU/RAM warnings only.
     public var trusted: Set<String>
-    public init(cpuLimit: Int = 25, ramLimit: Int = 300, showAll: Bool = false, trusted: Set<String> = []) {
+    public init(cpuLimit: Int = 25, ramLimit: Int = 300, showAll: Bool = false, trusted: Set<String> = [], perApp: Bool = false) {
+        self.perApp = perApp
         self.cpuLimit = cpuLimit; self.ramLimit = ramLimit; self.showAll = showAll; self.trusted = trusted
     }
 
+    func apply(to rows: [Item]) -> [Item] {
+        guard perApp else { return rows.compactMap { match($0) } }
+        var bundles = [String: [Int]]()
+        for (index, row) in rows.enumerated() {
+            if let bundle = innermostBundle(row.path) { bundles[bundle, default: []].append(index) }
+        }
+        var grouped = rows
+        var members = Set<Int>()
+        for (bundle, indices) in bundles where indices.count > 1 {
+            let cpu = indices.reduce(0.0) { $0 + rows[$1].cpu }
+            let ram = indices.reduce(0.0) { $0 + rows[$1].ram }
+            guard cpu >= Double(cpuLimit) || ram >= Double(ramLimit) else { continue }
+            members.formUnion(indices)
+            let executable = bundle + "/Contents/MacOS/"
+            let pids = Set(indices.map { rows[$0].pid })
+            let main = indices.first { rows[$0].path.hasPrefix(executable) && !pids.contains(rows[$0].parent) }
+                ?? indices.first { rows[$0].path.hasPrefix(executable) }
+                ?? indices.first { !pids.contains(rows[$0].parent) } ?? indices[0]
+            grouped[main].appAlert = AppAlert(cpu: cpu, ram: ram, processes: indices.map {
+                "\(rows[$0].name) (\(rows[$0].pid))"
+            })
+        }
+        return grouped.indices.compactMap { match(grouped[$0], grouped: members.contains($0)) }
+    }
+
     /// Keep the original order: existing reasons, CPU, RAM, then origin and network.
-    func match(_ row: Item, after existing: Int = 0) -> Item? {
+    func match(_ row: Item, after existing: Int = 0, grouped: Bool = false) -> Item? {
         var i = row
-        if i.ram >= Double(ramLimit) { i.reasons.insert(.ram, at: existing) }
-        if i.cpu >= Double(cpuLimit) { i.reasons.insert(.cpu, at: existing) }
+        if !grouped || i.appAlert != nil {
+            if (i.appAlert?.ram ?? i.ram) >= Double(ramLimit) { i.reasons.insert(.ram, at: existing) }
+            if (i.appAlert?.cpu ?? i.cpu) >= Double(cpuLimit) { i.reasons.insert(.cpu, at: existing) }
+        }
         i.trusted = trusted.contains(i.trustKey)
         if i.trusted { i.reasons.removeAll { !$0.isResource } }
         return showAll || !i.reasons.isEmpty ? i : nil
@@ -74,8 +110,9 @@ public func flagged(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<S
                     cwd: (Int32) -> String = workingDirectory,
                     checkAlive: Bool = true,
                     trash: (Item) -> URL? = { $0.resolveTrashTarget() }) -> [Item] {
-    inspectedItems(rows, rules: rules, ports: ports, autostart: autostart, signer: signer,
+    let items = inspectedItems(rows, rules: rules.perApp ? nil : rules, ports: ports, autostart: autostart, signer: signer,
                    cwd: cwd, checkAlive: checkAlive, trash: trash)
+    return rules.perApp ? rules.apply(to: items) : items
 }
 
 /// Without rules, collect every eligible process so a later filter needs no live probes.

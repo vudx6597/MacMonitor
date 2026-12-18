@@ -15,9 +15,6 @@ struct Root: View {
     @AppStorage(Destination.key) private var destination = Destination.monitor
     @AppStorage("sidebar") private var showSidebar = true
     @Namespace private var space
-    /// Disk tools stay alive once opened, so their scans (and running work) survive switching away.
-    /// Memory is live data and reloads each time it is shown.
-    @State private var kept = [Pane]()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -28,17 +25,10 @@ struct Root: View {
             VStack(spacing: 0) {
                 SystemBar(open: { go($0.rawValue) })
                     .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
-                ZStack {
-                    ForEach(kept, id: \.self) { p in
-                        let on = destination == p.rawValue
-                        Toolbox(pane: p)
-                            .opacity(on ? 1 : 0)
-                            .allowsHitTesting(on)
-                            .accessibilityHidden(!on)
-                    }
-                    if destination == Pane.memory.rawValue {
-                        Toolbox(pane: .memory)
-                    } else if Pane(rawValue: destination) == nil {
+                Group {
+                    if let pane = Pane(rawValue: destination) {
+                        Toolbox(pane: pane)
+                    } else {
                         Dashboard()
                     }
                 }
@@ -57,14 +47,8 @@ struct Root: View {
             }
         }
         .onAppear {
-            keep(destination)
             if Snapshot.requested { Snapshot.run(monitor) }
         }
-        .onChange(of: destination) { keep(destination) }
-    }
-
-    private func keep(_ id: String) {
-        if let p = Pane(rawValue: id), p != .memory, !kept.contains(p) { kept.append(p) }
     }
 
     private var sidebar: some View {

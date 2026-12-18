@@ -4,6 +4,11 @@ import MonitorCore
 
 /// Shared state for the window and the menu bar: runs the scan loop every 5 or 15 seconds.
 @MainActor @Observable final class Monitor {
+    let cleanModel = CleanModel()
+    let projectsModel = ProjectsModel()
+    let analyzeModel = AnalyzeModel()
+    let uninstallModel = UninstallModel()
+    let optimizeModel = OptimizeModel()
     private(set) var revision = 0
     private(set) var topRAM = 1.0
     private(set) var orderedWarnings = [Item]()
@@ -29,6 +34,7 @@ import MonitorCore
     var lastClean: MemoryReport?
 
     var cpuLimit: Int { didSet { defaults.set(cpuLimit, forKey: "cpuLimit"); refilter() } }
+    var perApp: Bool { didSet { defaults.set(perApp, forKey: "perApp"); refilter() } }
     var ramLimit: Int { didSet { defaults.set(ramLimit, forKey: "ramLimit"); refilter() } }
     var showAll = false { didSet { selection = nil; refilter() } }
     var paused = false { didSet { loop.paused = paused } }
@@ -59,6 +65,7 @@ import MonitorCore
 
     init() {
         cpuLimit = defaults.object(forKey: "cpuLimit") as? Int ?? 25
+        perApp = defaults.bool(forKey: "perApp")
         ramLimit = defaults.object(forKey: "ramLimit") as? Int ?? 300
         notify = defaults.object(forKey: "notify") as? Bool ?? true
         trusted = Set(defaults.stringArray(forKey: "trusted") ?? [])
@@ -143,7 +150,7 @@ import MonitorCore
     }
 
     private var rules: Rules {
-        Rules(cpuLimit: cpuLimit, ramLimit: ramLimit, showAll: showAll, trusted: trusted)
+        Rules(cpuLimit: cpuLimit, ramLimit: ramLimit, showAll: showAll, trusted: trusted, perApp: perApp)
     }
 
     private func refilter() {

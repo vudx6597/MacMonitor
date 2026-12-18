@@ -239,3 +239,25 @@ private func check(_ rows: [Item], rules: Rules = Rules(), ports: [Int32: Set<St
     #expect(ancestors(of: 7, parents: parents) == [8]) // cycle stops
     #expect(ancestors(of: 99, parents: parents).isEmpty)
 }
+
+@Test func bundleAlertsUseOwnValuesAndKeepPIDFindings() {
+    func member(_ pid: Int32, _ name: String, _ ram: Double) -> Item {
+        Item(pid: pid, parent: pid == 41001 ? 1 : 41001, uid: getuid(), cpu: 10, ram: ram,
+             age: "", path: "/A.app/Contents/" + name, start: 0)
+    }
+    var main = member(41001, "MacOS/A", 100)
+    main.group = Totals(cpu: 100, ram: 900)
+    let rows = [member(41002, "Helpers/H", 120), main, member(41003, "Helpers/G", 120),
+                member(41004, "Nested.app/Contents/MacOS/N", 200)]
+    #expect(check(rows).isEmpty)
+    let rules = Rules(perApp: true)
+    let warnings = check(rows, rules: rules)
+    #expect(warnings.map(\.pid) == [41001])
+    #expect(warnings.first?.appAlert?.ram == 340)
+    #expect(warnings.first?.appAlert?.cpu == 30)
+    #expect(warnings.first?.appAlert?.processes.count == 3)
+    #expect(warnings.first?.ram == 100)
+    #expect(warnings.first?.severity == .both)
+    let network = check(rows, rules: rules, ports: [41002: ["TCP 80"]])
+    #expect(network.first { $0.pid == 41002 }?.reasons == [.listening(["TCP 80"])])
+}

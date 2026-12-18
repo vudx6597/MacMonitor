@@ -85,6 +85,10 @@ struct Detail: View {
 
     private var reasons: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let alert = item.appAlert {
+                Text(alert.summary).fontWeight(.medium)
+                Text(alert.processes.joined(separator: "\n")).font(.caption)
+            }
             ForEach(Array(item.reasons.enumerated()), id: \.offset) { _, r in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Circle().fill(item.severity.tint).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }

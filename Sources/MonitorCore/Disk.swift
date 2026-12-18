@@ -76,7 +76,7 @@ public struct DiskTarget: Identifiable, Sendable {
     public let id: String
     /// Short name for the list; the full path is `id`.
     public let label: String
-    public let size: Int64
+    public fileprivate(set) var size: Int64
     /// Changed within the last week: listed but not selected automatically.
     public let recent: Bool
     public let kind: Kind
@@ -93,6 +93,28 @@ public struct DiskResult: Sendable {
     public var freeSpaceChange: Int64?
     public var removed = 0
     public var errors = [String]()
+
+    public fileprivate(set) var removedIDs = Set<String>()
+    public fileprivate(set) var retryIDs = Set<String>()
+
+    /// Only failed paths need another measurement. Never transfer a selection to a replacement.
+    public func updating(_ targets: [DiskTarget]) async -> [DiskTarget] {
+        var updated = [DiskTarget]()
+        for var t in targets where !removedIDs.contains(t.id) {
+            if retryIDs.contains(t.id), t.kind != .snapshot {
+                guard let old = t.stamp, let current = FileStamp(t.id),
+                      current.device == old.device, current.inode == old.inode,
+                      Disk.safe(t.id, root: t.root) else { continue }
+                let path = t.id
+                if let size = await DiskReads.shared.run({ Disk.measure(path) }) {
+                    t.size = size
+                    t.stamp = current
+                }
+            }
+            updated.append(t)
+        }
+        return updated
+    }
 
     mutating func recordChange(from before: Int64?, to after: Int64?) {
         if let before, let after { freeSpaceChange = after - before }
@@ -322,12 +344,17 @@ public enum Disk {
                     let i = next, t = items[i]
                     next += 1
                     group.addTask(priority: .utility) {
-                        (i, Result { t.kind == .trash ? Disk.measure(t.path)
-                            : try Disk.walk(t.path, root: t.root, device: t.stamp.device,
-                                            inode: t.stamp.inode, special: t.special) })
+                        let size: Result<Int64, Error>? = await DiskReads.shared.run {
+                            Result {
+                                if t.kind == .trash { return Disk.measure(t.path) }
+                                return try Disk.walk(t.path, root: t.root, device: t.stamp.device,
+                                                     inode: t.stamp.inode, special: t.special)
+                            }
+                        }
+                        return (i, size ?? .failure(CancellationError()))
                     }
                 }
-                while next < min(6, items.count) { start() }
+                while next < min(DiskReads.limit, items.count) && !Task.isCancelled { start() }
                 for await (i, r) in group {
                     out[i] = r
                     if next < items.count && !Task.isCancelled { start() }
@@ -688,6 +715,10 @@ public enum Disk {
         for target in selected {
             guard let t = remaining.removeValue(forKey: target.id) else { continue }
             let p = t.id
+            defer {
+                if result.removedIDs.contains(p) { result.removed += 1 }
+                else { result.retryIDs.insert(p) }
+            }
             do {
                 try Task.checkCancellation()
                 if cancelled && (t.kind == .snapshot || t.kind == .admin) { throw Cancelled() }
@@ -695,7 +726,7 @@ public enum Disk {
                     let date = String(p.dropFirst("snapshot:".count))
                     guard p == "snapshot:" + date, snapshotDate(date) else { throw Failure(L("Không đọc được snapshot Time Machine.")) }
                     try await admin("/usr/bin/tmutil deletelocalsnapshots " + date)
-                    result.removed += 1
+                    result.removedIDs.insert(p)
                     continue
                 }
                 let changed = Failure(L("Tệp đã thay đổi hoặc vẫn đang được sử dụng. Chưa xoá."))
@@ -737,7 +768,7 @@ public enum Disk {
                                                     inode: file.inode, special: t.special)
                 case .snapshot: break
                 }
-                result.removed += 1
+                result.removedIDs.insert(p)
             } catch let partial as Partial {
                 result.removedBytes += partial.freed
                 result.errors.append(partial.localizedDescription)
@@ -756,3 +787,25 @@ public enum Disk {
 
 /// Single-quotes a value for /bin/sh.
 func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+/// Suspend excess readers without blocking cooperative executor threads.
+/// The operation runs outside the actor so independent walks can overlap.
+actor DiskReads {
+    static let limit = 4
+    static let shared = DiskReads()
+    private var available = limit
+    private var waiting = [CheckedContinuation<Void, Never>]()
+
+    func run<T: Sendable>(_ operation: @Sendable () async -> T) async -> T? {
+        guard !Task.isCancelled else { return nil }
+        if available > 0 { available -= 1 }
+        else { await withCheckedContinuation { waiting.append($0) } }
+        defer {
+            if waiting.isEmpty { available += 1 }
+            else { waiting.removeFirst().resume() }
+        }
+        guard !Task.isCancelled else { return nil }
+        let value = await operation()
+        return Task.isCancelled ? nil : value
+    }
+}

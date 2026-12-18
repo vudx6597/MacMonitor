@@ -87,6 +87,6 @@ final class PathCache<Value> {
     }
 
     func invalidate(_ path: String) {
-        entries = entries.filter { !path.hasPrefix($0.key + "/") && $0.key != path }
+        entries = entries.filter { $0.key != "/" && !path.hasPrefix($0.key + "/") && $0.key != path && !$0.key.hasPrefix(path + "/") }
     }
 }

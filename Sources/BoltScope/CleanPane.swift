@@ -1,53 +1,56 @@
 import SwiftUI
 import MonitorCore
 
+@MainActor @Observable final class CleanModel {
+    var categories = [CleanCategory]()
+    var chosen = Set<String>()
+    var work: Task<Void, Never>?
+    var progress = ""
+    var scanned = false
+    var confirm = false
+    var result: DiskResult?
+    var detail: String?
+}
+
 /// Like `mo clean`: caches, logs, browsers, developer tools, leftovers of removed apps,
 /// large items and the Trash, all selectable. One big scan, cards per category, one big button.
 struct CleanPane: View {
     @Environment(Monitor.self) private var monitor
-    @State private var categories = [CleanCategory]()
-    @State private var chosen = Set<String>()
-    @State private var work: Task<Void, Never>?
-    @State private var progress = ""
-    @State private var scanned = false
-    @State private var confirm = false
-    @State private var result: DiskResult?
-    @State private var detail: String?
+    @Bindable var model: CleanModel
 
-    private var targets: [DiskTarget] { categories.flatMap(\.targets) }
-    private var selected: [DiskTarget] { targets.filter { chosen.contains($0.id) } }
+    private var targets: [DiskTarget] { model.categories.flatMap(\.targets) }
+    private var selected: [DiskTarget] { targets.filter { model.chosen.contains($0.id) } }
     private var total: Int64 { selected.reduce(0) { $0 + $1.size } }
-    private var found: Int64 { categories.reduce(0) { $0 + $1.size } }
+    private var found: Int64 { model.categories.reduce(0) { $0 + $1.size } }
     private var visible: [CleanCategory] {
-        categories.filter { !$0.targets.isEmpty || $0.needsAccess || !$0.errors.isEmpty }
+        model.categories.filter { !$0.targets.isEmpty || $0.needsAccess || !$0.errors.isEmpty }
     }
 
     var body: some View {
         ZStack {
-            if let r = result {
-                DoneView(result: r, colors: Self.hero) { result = nil }
+            if let r = model.result {
+                DoneView(result: r, colors: Self.hero) { model.result = nil }
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            } else if work != nil {
+            } else if model.work != nil {
                 scanning.transition(.opacity)
-            } else if !scanned {
+            } else if !model.scanned {
                 start.transition(.opacity)
             } else {
                 results.transition(.opacity)
             }
         }
-        .animation(.smooth(duration: 0.35), value: work == nil)
-        .animation(.smooth(duration: 0.35), value: result == nil)
-        .animation(.smooth(duration: 0.35), value: scanned)
+        .animation(.smooth(duration: 0.35), value: model.work == nil)
+        .animation(.smooth(duration: 0.35), value: model.result == nil)
+        .animation(.smooth(duration: 0.35), value: model.scanned)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onDisappear { work?.cancel() }
-        .confirmationDialog(String(format: L("Dọn %@?"), bytes(total)), isPresented: $confirm) {
+        .confirmationDialog(String(format: L("Dọn %@?"), bytes(total)), isPresented: $model.confirm) {
             Button(L("Dọn dẹp"), role: .destructive) { clean() }
             Button(L("Huỷ"), role: .cancel) {}
         } message: {
             Text(confirmation)
         }
-        .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
-            if let c = categories.first(where: { $0.id == detail }) { details(c) }
+        .sheet(isPresented: Binding(get: { model.detail != nil }, set: { if !$0 { model.detail = nil } })) {
+            if let c = model.categories.first(where: { $0.id == model.detail }) { details(c) }
         }
     }
 
@@ -71,10 +74,10 @@ struct CleanPane: View {
             Orb(symbol: "magnifyingglass", colors: Self.hero, size: 170, spinning: true)
             VStack(spacing: 6) {
                 Text(L("Đang quét…")).font(.title2.weight(.semibold))
-                Text(progress).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 420)
-                    .contentTransition(.opacity).animation(.default, value: progress)
+                Text(model.progress).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 420)
+                    .contentTransition(.opacity).animation(.default, value: model.progress)
             }
-            Button(L("Huỷ")) { work?.cancel() }.glassButton().controlSize(.large)
+            Button(L("Huỷ")) { model.work?.cancel() }.glassButton().controlSize(.large)
         }
         .padding(30)
     }
@@ -117,7 +120,7 @@ struct CleanPane: View {
                 Text(String(format: L("Tìm thấy %@ có thể dọn"), bytes(found))).foregroundStyle(.secondary)
             }
             Spacer()
-            Button(L("Bỏ chọn")) { chosen.removeAll() }.buttonStyle(.borderless).disabled(chosen.isEmpty)
+            Button(L("Bỏ chọn")) { model.chosen.removeAll() }.buttonStyle(.borderless).disabled(model.chosen.isEmpty)
             Button { scan() } label: { Label(L("Quét lại"), systemImage: "arrow.clockwise") }.glassButton()
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
@@ -126,14 +129,14 @@ struct CleanPane: View {
     private var cleanBar: some View {
         FloatingBar(value: bytes(total), caption: String(format: L("%d mục đã chọn"), selected.count),
                     action: L("Dọn dẹp"), colors: Self.hero, symbol: "sparkles", busy: monitor.cleaning,
-                    disabled: chosen.isEmpty) { confirm = true }
+                    disabled: model.chosen.isEmpty) { model.confirm = true }
     }
 
     // MARK: Cards
 
     private func card(_ c: CleanCategory) -> some View {
         let ids = c.targets.filter { !$0.recent }.map(\.id)
-        let picked = c.targets.filter { chosen.contains($0.id) }.count
+        let picked = c.targets.filter { model.chosen.contains($0.id) }.count
         let on = !ids.isEmpty && picked >= ids.count
         let colors = Self.colors(c.section)
         return VStack(alignment: .leading, spacing: 10) {
@@ -176,12 +179,12 @@ struct CleanPane: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
             .strokeBorder(on ? colors[0].opacity(0.55) : .clear, lineWidth: 1.5))
         .contentShape(RoundedRectangle(cornerRadius: 18))
-        .onTapGesture { if !c.targets.isEmpty { detail = c.id } }
+        .onTapGesture { if !c.targets.isEmpty { model.detail = c.id } }
         // Above the card, so a click on the check only selects; anywhere else opens the list.
         .overlay(alignment: .topTrailing) {
             if !c.targets.isEmpty {
                 Check(on: on, partial: picked > 0 && !on, tint: colors[0], inset: 10) {
-                    if on || picked > 0 { chosen.subtract(c.targets.map(\.id)) } else { chosen.formUnion(ids) }
+                    if on || picked > 0 { model.chosen.subtract(c.targets.map(\.id)) } else { model.chosen.formUnion(ids) }
                 }
                 .padding(4)
                 .help(on ? L("Bỏ chọn") : L("Chọn tất cả"))
@@ -201,7 +204,7 @@ struct CleanPane: View {
                     Text(c.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Text(bytes(c.targets.filter { chosen.contains($0.id) }.reduce(0) { $0 + $1.size }))
+                Text(bytes(c.targets.filter { model.chosen.contains($0.id) }.reduce(0) { $0 + $1.size }))
                     .font(.title3.weight(.semibold)).monospacedDigit()
             }
             .padding(16)
@@ -213,7 +216,7 @@ struct CleanPane: View {
             List {
                 ForEach(c.targets.sorted { $0.size > $1.size }) { t in
                     HStack(spacing: 8) {
-                        Toggle("", isOn: $chosen.contains(t.id)).labelsHidden().toggleStyle(.checkbox)
+                        Toggle("", isOn: $model.chosen.contains(t.id)).labelsHidden().toggleStyle(.checkbox)
                         Text(t.label).lineLimit(1).truncationMode(.middle).help(t.id)
                         if t.recent { Badge(text: L("Gần đây"), tint: .orange) }
                         Spacer()
@@ -229,10 +232,10 @@ struct CleanPane: View {
             .listStyle(.inset)
             Divider()
             HStack {
-                Button(L("Chọn tất cả")) { chosen.formUnion(c.targets.filter { !$0.recent }.map(\.id)) }
-                Button(L("Bỏ chọn")) { chosen.subtract(c.targets.map(\.id)) }
+                Button(L("Chọn tất cả")) { model.chosen.formUnion(c.targets.filter { !$0.recent }.map(\.id)) }
+                Button(L("Bỏ chọn")) { model.chosen.subtract(c.targets.map(\.id)) }
                 Spacer()
-                Button(L("Xong")) { detail = nil }.keyboardShortcut(.defaultAction)
+                Button(L("Xong")) { model.detail = nil }.keyboardShortcut(.defaultAction)
             }
             .padding(12)
         }
@@ -244,7 +247,7 @@ struct CleanPane: View {
     /// Cache deletion is permanent; warnings of selected large categories are repeated here.
     private var confirmation: String {
         var lines = [L("Cache và các mục đã chọn bị xoá hẳn, không vào Thùng rác. File sót của ứng dụng đã gỡ được chuyển vào Thùng rác.")]
-        for c in categories where c.warning != nil && c.targets.contains(where: { chosen.contains($0.id) }) {
+        for c in model.categories where c.warning != nil && c.targets.contains(where: { model.chosen.contains($0.id) }) {
             lines.append("• " + c.title + ": " + (c.warning ?? ""))
         }
         if selected.contains(where: { $0.kind == .admin || $0.kind == .snapshot }) { lines.append(L("macOS sẽ hỏi mật khẩu quản trị.")) }
@@ -265,21 +268,18 @@ struct CleanPane: View {
         }
     }
 
-    private func scan() { rescan(keepResult: false) }
-
-    private func rescan(keepResult: Bool) {
-        work?.cancel()
-        if !keepResult { result = nil }
-        progress = L("Đang quét…")
-        work = Task {
+    private func scan() {
+        model.work?.cancel()
+        model.result = nil
+        model.progress = L("Đang quét…")
+        model.work = Task {
             do {
-                // Awaited directly (not detached) so Cancel and leaving the pane stop the walk.
-                let found = try await Disk.scan { title in Task { @MainActor in progress = title } }
-                categories = found
-                chosen = Set(found.flatMap(\.automaticIDs))
-                scanned = true
+                let found = try await Disk.scan { title in Task { @MainActor in model.progress = title } }
+                model.categories = found
+                model.chosen = Set(found.flatMap(\.automaticIDs))
+                model.scanned = true
             } catch {}
-            work = nil
+            model.work = nil
         }
     }
 
@@ -289,10 +289,17 @@ struct CleanPane: View {
         monitor.cleaning = true
         Task {
             let r = await Disk.clean(list)
-            result = r
+            var categories = model.categories
+            let affected = r.removedIDs.union(r.retryIDs)
+            for i in categories.indices where categories[i].targets.contains(where: { affected.contains($0.id) }) {
+                categories[i].targets = await r.updating(categories[i].targets)
+            }
+            model.categories = categories
+            model.chosen.subtract(affected)
+            monitor.analyzeModel.invalidate(affected)
+            model.result = r
             monitor.cleaning = false
             monitor.refreshIfRunning()
-            rescan(keepResult: true)
         }
     }
 }
